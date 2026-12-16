@@ -75,6 +75,29 @@ src/main/java/dev/onehub/
 | `gmail_modify_labels` | Archive, mark read, star, label |
 | `gmail_create_draft` | Save a draft (can reply inside a thread) |
 | `gmail_send_message` | Send now. Marked destructive, so Claude asks you first |
+| `gmail_list_accounts` | Every linked Gmail account, by name and address |
+
+### Several Gmail accounts in one hub
+
+Claude's built-in Gmail connector links one mailbox. One Hub can link as many as you like,
+each under a short name you pick:
+
+```bash
+java -jar target/one-hub.jar link-gmail work        # sign in with your work Gmail
+java -jar target/one-hub.jar link-gmail personal    # sign in with another Gmail
+java -jar target/one-hub.jar list-gmail             # see what's linked
+java -jar target/one-hub.jar unlink-gmail personal  # forget one
+```
+
+Every Gmail tool takes an optional `account` (the name or the email address):
+
+- **Search** covers all accounts unless you name one, and each result says which account it came from.
+- **Reading, labelling and replying** find the right account from the message id on their own.
+- **Sending and new drafts** need to know which account sends. With one account, or with
+  `ONEHUB_GMAIL_DEFAULT_ACCOUNT=work` set, that's automatic. Otherwise Claude asks you.
+
+Each account must be a **Test user** on your Google consent screen while the app is in Testing.
+An account linked before this feature existed shows up under the name `owner`.
 
 Want read-only while you test? Set `ONEHUB_GMAIL_READ_ONLY=true`. The write tools disappear and
 Google is asked for read-only access.
@@ -92,7 +115,7 @@ Google is asked for read-only access.
 5. Save the file as `~/.one-hub/google-credentials.json`
    (Windows: `C:\Users\<you>\.one-hub\google-credentials.json`).
 
-> While the Google app is in Testing, Google ends the sign-in after 7 days. Run `link-gmail` again
+> While the Google app is in Testing, Google ends the sign-in after 7 days. Run `link-gmail <name>` again for that account
 > when tools start reporting an expired or revoked token.
 
 ## Step 2. Build and link Gmail
@@ -104,7 +127,7 @@ On Windows you can install Java with `winget install Microsoft.OpenJDK.21`, then
 git clone https://github.com/naveen-j-panachinanickal/one-hub-mcp
 cd one-hub-mcp
 ./mvnw package            # Windows PowerShell: .\mvnw.cmd package
-java -jar target/one-hub.jar link-gmail
+java -jar target/one-hub.jar link-gmail work
 ```
 
 Your browser opens Google sign-in. Choose your account. Google warns that the app isn't verified,
