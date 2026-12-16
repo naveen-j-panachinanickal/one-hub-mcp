@@ -21,4 +21,16 @@ public final class Hub {
         }
         return p;
     }
+
+    /**
+     * A hub user's own folder: {@code <home>/users/<name>}. Every app keeps that
+     * user's secrets (e.g. Gmail tokens) inside it, so removing a user removes
+     * everything of theirs, and one user's files never mix with another's.
+     */
+    public static Path userHome(Path home, String user) {
+        if (user == null || !user.matches("[a-z0-9][a-z0-9_-]{0,31}")) {
+            throw new IllegalArgumentException("Bad user name: " + user);
+        }
+        return home.resolve("users").resolve(user);
+    }
 }
