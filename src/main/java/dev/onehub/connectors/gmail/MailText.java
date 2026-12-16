@@ -61,21 +61,6 @@ public final class MailText {
         if (p.getParts() != null) p.getParts().forEach(c -> collect(c, plain, html));
     }
 
-    public static List<String> attachments(MessagePart payload) {
-        List<String> out = new ArrayList<>();
-        walkAttachments(payload, out);
-        return out;
-    }
-
-    private static void walkAttachments(MessagePart p, List<String> out) {
-        if (p == null) return;
-        if (p.getFilename() != null && !p.getFilename().isEmpty()) {
-            int size = p.getBody() != null && p.getBody().getSize() != null ? p.getBody().getSize() : 0;
-            out.add("%s (%s, %d bytes)".formatted(p.getFilename(), p.getMimeType(), size));
-        }
-        if (p.getParts() != null) p.getParts().forEach(c -> walkAttachments(c, out));
-    }
-
     static String htmlToText(String html) {
         return html.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", "")
                 .replaceAll("(?i)<br\\s*/?>", "\n")

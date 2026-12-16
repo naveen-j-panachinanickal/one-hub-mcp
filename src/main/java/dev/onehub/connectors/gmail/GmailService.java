@@ -5,6 +5,7 @@ import com.google.api.services.gmail.model.Draft;
 import com.google.api.services.gmail.model.Label;
 import com.google.api.services.gmail.model.ListMessagesResponse;
 import com.google.api.services.gmail.model.Message;
+import com.google.api.services.gmail.model.MessagePart;
 import com.google.api.services.gmail.model.ModifyMessageRequest;
 import com.google.api.services.gmail.model.Profile;
 import com.google.api.services.gmail.model.Thread;
@@ -75,6 +76,17 @@ public class GmailService {
 
     public Located<Message> message(String messageId, String account) throws Exception {
         return accounts.locate(account, g -> g.users().messages().get("me", messageId).setFormat("full").execute());
+    }
+
+    /** Downloads one attachment, chosen by file name or part id. */
+    public Located<AttachmentReader.File> attachment(String messageId, String which, String account) throws Exception {
+        Located<Message> m = message(messageId, account);
+        MessagePart part = Attachments.find(m.value().getPayload(), which);
+        byte[] data = part.getBody().getData() != null ? part.getBody().decodeData()
+                : accounts.gmail(m.account()).users().messages().attachments()
+                        .get("me", messageId, part.getBody().getAttachmentId()).execute().decodeData();
+        return new Located<>(m.account(), new AttachmentReader.File(part.getFilename(),
+                Attachments.mimeType(part.getMimeType(), part.getFilename()), data));
     }
 
     public Located<Thread> thread(String threadId, String account) throws Exception {

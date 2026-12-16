@@ -18,8 +18,11 @@ final class GmailFormat {
         StringBuilder sb = new StringBuilder(summary(m));
         String cc = MailText.header(m, "Cc");
         if (!cc.isEmpty()) sb.append("\nCc: ").append(cc);
-        List<String> atts = MailText.attachments(m.getPayload());
-        if (!atts.isEmpty()) sb.append("\nAttachments: ").append(String.join("; ", atts));
+        List<Attachments.Info> atts = Attachments.list(m.getPayload());
+        if (!atts.isEmpty()) {
+            sb.append("\nAttachments (read one with gmail_get_attachment): ")
+                    .append(String.join("; ", atts.stream().map(Attachments.Info::describe).toList()));
+        }
         sb.append("\n\n");
         if (format == BodyFormat.HTML) {
             String html = MailText.htmlBody(m.getPayload());

@@ -7,7 +7,10 @@ import com.google.api.services.gmail.model.Thread;
 import dev.onehub.connectors.gmail.GmailAccounts.Account;
 import dev.onehub.connectors.gmail.GmailAccounts.Located;
 import dev.onehub.connectors.gmail.GmailService.SearchPage;
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema.ImageContent;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -107,6 +110,34 @@ public class GmailReadTools {
         try {
             Located<Message> m = gmail.message(messageId, account);
             return "account: " + m.account().name() + "\n" + GmailFormat.full(m.value(), BodyFormat.parse(format));
+        } catch (Exception e) {
+            throw GmailErrors.wrap(e);
+        }
+    }
+
+    @McpTool(name = "gmail_get_attachment", title = "Read attachment",
+            description = "Open one attachment of a message so you can read it: text files (txt, csv, json, html...) "
+                    + "come back as text, images (png, jpeg, gif, webp) as a picture you can see. Other types are "
+                    + "described but not opened. Name the attachment by the file name or part id that "
+                    + "gmail_read_message lists.",
+            annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
+    public CallToolResult getAttachment(
+            @McpToolParam(description = "Gmail message id") String messageId,
+            @McpToolParam(description = "Attachment file name (e.g. invoice.pdf) or part id (e.g. 1)") String attachment,
+            @McpToolParam(description = ACCOUNT_HELP, required = false) String account) {
+        try {
+            Located<AttachmentReader.File> f = gmail.attachment(messageId, attachment, account);
+            String head = "account: %s\nAttachment: %s (%s, %s)\n".formatted(f.account().name(), f.value().filename(),
+                    f.value().mimeType(), Attachments.humanSize(f.value().data().length));
+            return switch (AttachmentReader.read(f.value())) {
+                case AttachmentReader.Text t -> CallToolResult.builder().addTextContent(head + "\n" + t.text()).build();
+                case AttachmentReader.Image i -> CallToolResult.builder()
+                        .addTextContent(head)
+                        .addContent(new ImageContent(null, Base64.getEncoder().encodeToString(i.data()), i.mimeType()))
+                        .build();
+                case AttachmentReader.Unreadable u -> CallToolResult.builder()
+                        .addTextContent(head + "\nNot opened: " + u.reason() + ".").build();
+            };
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
