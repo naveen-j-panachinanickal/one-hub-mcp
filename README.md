@@ -97,11 +97,13 @@ Google is asked for read-only access.
 
 ## Step 2. Build and link Gmail
 
-You need **Java 21+** and **Maven** (IntelliJ IDEA includes both).
+You only need **Java 21+**. Maven comes with the project (the `mvnw` wrapper downloads it on first run).
+On Windows you can install Java with `winget install Microsoft.OpenJDK.21`, then open a new terminal.
 
 ```bash
-cd one-hub-java
-mvn package
+git clone https://github.com/naveen-j-panachinanickal/one-hub-mcp
+cd one-hub-mcp
+./mvnw package            # Windows PowerShell: .\mvnw.cmd package
 java -jar target/one-hub.jar link-gmail
 ```
 
@@ -117,13 +119,13 @@ Claude Desktop → **Settings → Developer → Edit Config**, then add:
   "mcpServers": {
     "one-hub": {
       "command": "java",
-      "args": ["-jar", "/FULL/PATH/TO/one-hub-java/target/one-hub.jar", "--spring.profiles.active=stdio"]
+      "args": ["-jar", "/FULL/PATH/TO/one-hub-mcp/target/one-hub.jar", "--spring.profiles.active=stdio"]
     }
   }
 }
 ```
 
-On Windows use a path like `"C:\\Users\\you\\one-hub-java\\target\\one-hub.jar"`. Restart Claude
+On Windows use a path like `"C:\\Users\\you\\one-hub-mcp\\target\\one-hub.jar"`. Restart Claude
 Desktop and ask: *"Use one-hub to show my 5 latest unread emails."*
 Logs go to `~/.one-hub/one-hub.log`.
 
@@ -179,5 +181,5 @@ To disconnect, delete `gmail-tokens/` and remove "One Hub" at <https://myaccount
 
 ## Tests
 
-`mvn test` runs unit tests for email building (including a check that a subject line can't sneak
+`./mvnw test` (Windows: `.\mvnw.cmd test`) runs unit tests for email building (including a check that a subject line can't sneak
 in extra recipients).
