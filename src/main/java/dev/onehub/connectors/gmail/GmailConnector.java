@@ -30,7 +30,7 @@ public class GmailConnector implements Connector {
     public Status status(String user) {
         GmailAccounts accounts = users.accounts(user);
         List<String> names = accounts.names();
-        if (names.isEmpty()) return new Status(false, "no account linked (use gmail_link_account or the dashboard)");
+        if (names.isEmpty()) return new Status(false, "no account linked (use gmail_link_account, the dashboard, or link-gmail on a PC)");
         List<String> rows = new ArrayList<>();
         boolean anyReady = false;
         for (String name : names) {
