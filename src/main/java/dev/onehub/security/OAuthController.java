@@ -107,13 +107,14 @@ public class OAuthController {
             return back(redirect, state, "invalid_request");
         }
         String id = oauth.startAuthorization(new AuthRequest(client, redirect, state, p.get("code_challenge"),
-                p.getOrDefault("scope", "hub"), Instant.now().getEpochSecond()));
+                p.getOrDefault("scope", "hub"), Instant.now().getEpochSecond(), null));
         return ResponseEntity.ok(ConsentPage.render(id, client.clientName(), URI.create(redirect).getHost(), null));
     }
 
     @PostMapping(path = "/hub/approve", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE,
             produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> approve(@RequestParam("request_id") String requestId,
+                                          @RequestParam(value = "username", required = false) String username,
                                           @RequestParam(value = "password", required = false) String password,
                                           @RequestParam("action") String action) {
         AuthRequest r = oauth.pending(requestId);
@@ -123,7 +124,7 @@ public class OAuthController {
             return back(r.redirectUri(), r.state(), "access_denied");
         }
         try {
-            String code = oauth.approve(requestId, password);
+            String code = oauth.approve(requestId, username, password);
             URI to = UriComponentsBuilder.fromUriString(r.redirectUri()).queryParam("code", code)
                     .queryParamIfPresent("state", java.util.Optional.ofNullable(r.state())).encode().build().toUri();
             return ResponseEntity.status(HttpStatus.FOUND).location(to).build();
