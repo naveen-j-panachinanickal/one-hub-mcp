@@ -5,7 +5,9 @@ import com.google.api.services.gmail.model.MessagePart;
 import com.google.api.services.gmail.model.MessagePartHeader;
 import jakarta.mail.Session;
 import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -33,7 +35,19 @@ public final class MailText {
         StringBuilder plain = new StringBuilder();
         StringBuilder html = new StringBuilder();
         collect(payload, plain, html);
-        String text = !plain.isEmpty() ? plain.toString() : htmlToText(html.toString());
+        return truncate(!plain.isEmpty() ? plain.toString() : htmlToText(html.toString()));
+    }
+
+    /** The HTML body as sent, or empty when the email has no HTML part. */
+    public static String htmlBody(MessagePart payload) {
+        if (payload == null) return "";
+        StringBuilder plain = new StringBuilder();
+        StringBuilder html = new StringBuilder();
+        collect(payload, plain, html);
+        return truncate(html.toString().strip());
+    }
+
+    private static String truncate(String text) {
         return text.length() > MAX_BODY_CHARS ? text.substring(0, MAX_BODY_CHARS) + "\n\n[... body truncated ...]" : text;
     }
 
@@ -69,13 +83,19 @@ public final class MailText {
                 .replaceAll("<[^>]+>", "")
                 .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
                 .replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+                .replaceAll("[ \\t]+\n", "\n")
                 .replaceAll("\n{3,}", "\n\n")
                 .strip();
     }
 
-    /** Outgoing email. inReplyTo/references keep a reply in the same conversation. */
+    /**
+     * Outgoing email. {@code html} is optional: when given, the email is sent as
+     * multipart/alternative so HTML-capable apps show it and others show {@code body}
+     * (or a text version of the HTML when {@code body} is blank).
+     * inReplyTo/references keep a reply in the same conversation.
+     */
     public record Outgoing(List<String> to, List<String> cc, List<String> bcc, String subject, String body,
-                           String inReplyTo, String references) {}
+                           String html, String inReplyTo, String references) {}
 
     /** Builds the base64url RFC 822 message the Gmail API expects in {@code raw}. */
     public static String buildRaw(Outgoing e) throws Exception {
@@ -84,12 +104,25 @@ public final class MailText {
         if (e.cc() != null && !e.cc().isEmpty()) msg.setRecipients(jakarta.mail.Message.RecipientType.CC, addresses(e.cc()));
         if (e.bcc() != null && !e.bcc().isEmpty()) msg.setRecipients(jakarta.mail.Message.RecipientType.BCC, addresses(e.bcc()));
         msg.setSubject(oneLine(e.subject()), "UTF-8");
-        msg.setText(e.body() == null ? "" : e.body(), "UTF-8");
+        setContent(msg, e);
         if (e.inReplyTo() != null && !e.inReplyTo().isBlank()) msg.setHeader("In-Reply-To", oneLine(e.inReplyTo()));
         if (e.references() != null && !e.references().isBlank()) msg.setHeader("References", oneLine(e.references()));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         msg.writeTo(out);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray());
+    }
+
+    private static void setContent(MimeMessage msg, Outgoing e) throws Exception {
+        String text = e.body() == null ? "" : e.body();
+        if (e.html() == null || e.html().isBlank()) {
+            msg.setText(text, "UTF-8");
+            return;
+        }
+        MimeBodyPart plain = new MimeBodyPart();
+        plain.setText(text.isBlank() ? htmlToText(e.html()) : text, "UTF-8");
+        MimeBodyPart html = new MimeBodyPart();
+        html.setText(e.html(), "UTF-8", "html");
+        msg.setContent(new MimeMultipart("alternative", plain, html));
     }
 
     private static InternetAddress[] addresses(List<String> list) throws Exception {

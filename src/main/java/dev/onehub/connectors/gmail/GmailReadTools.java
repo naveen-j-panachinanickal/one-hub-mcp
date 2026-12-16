@@ -95,15 +95,18 @@ public class GmailReadTools {
     }
 
     @McpTool(name = "gmail_read_message", title = "Read email",
-            description = "Read one message in full: headers, attachment names and the text body. "
+            description = "Read one message in full: headers, attachments and the body. "
+                    + "The body is plain text by default; set format=html to get the original HTML "
+                    + "(useful for tables, links and layout). "
                     + "Finds the right account by itself if `account` is left out.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
     public String readMessage(
             @McpToolParam(description = "Gmail message id") String messageId,
-            @McpToolParam(description = ACCOUNT_HELP, required = false) String account) {
+            @McpToolParam(description = ACCOUNT_HELP, required = false) String account,
+            @McpToolParam(description = "Body format: text (default) or html", required = false) String format) {
         try {
             Located<Message> m = gmail.message(messageId, account);
-            return "account: " + m.account().name() + "\n" + GmailFormat.full(m.value());
+            return "account: " + m.account().name() + "\n" + GmailFormat.full(m.value(), BodyFormat.parse(format));
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
@@ -120,7 +123,7 @@ public class GmailReadTools {
             Located<Thread> t = gmail.thread(threadId, account);
             List<Message> msgs = t.value().getMessages() == null ? List.of() : t.value().getMessages();
             return "account: %s\nThread %s, %d message(s)\n\n".formatted(t.account().name(), threadId, msgs.size())
-                    + msgs.stream().map(GmailFormat::full).collect(Collectors.joining("\n\n=====\n\n"));
+                    + msgs.stream().map(m -> GmailFormat.full(m, BodyFormat.TEXT)).collect(Collectors.joining("\n\n=====\n\n"));
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }

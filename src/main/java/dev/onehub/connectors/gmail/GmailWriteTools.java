@@ -19,6 +19,10 @@ public class GmailWriteTools {
             + "Required when several accounts are linked, unless replying (then the reply comes from the account "
             + "that received the message).";
 
+    private static final String HTML_HELP = "Optional HTML body (e.g. <p>Hi</p><b>bold</b>, tables, links). "
+            + "Sent alongside the plain text so every mail app can show it; if `body` is empty a text version "
+            + "is made from the HTML.";
+
     private final GmailService gmail;
 
     public GmailWriteTools(GmailService gmail) {
@@ -51,7 +55,8 @@ public class GmailWriteTools {
     public String createDraft(
             @McpToolParam(description = "Recipient email addresses") List<String> to,
             @McpToolParam(description = "Subject line") String subject,
-            @McpToolParam(description = "Plain text body") String body,
+            @McpToolParam(description = "Plain text body. Optional when `html` is given.", required = false) String body,
+            @McpToolParam(description = HTML_HELP, required = false) String html,
             @McpToolParam(description = "Cc addresses", required = false) List<String> cc,
             @McpToolParam(description = "Bcc addresses", required = false) List<String> bcc,
             @McpToolParam(description = "Gmail message id to reply to; keeps the reply in the same thread",
@@ -59,7 +64,7 @@ public class GmailWriteTools {
             @McpToolParam(description = FROM_HELP, required = false) String account) {
         try {
             Located<Draft> d = gmail.createDraft(
-                    new Draftable(to, subject, body, cc, bcc, replyToMessageId, account));
+                    new Draftable(to, subject, body, html, cc, bcc, replyToMessageId, account));
             return "Draft saved in %s (draft id: %s, message id: %s). It has not been sent."
                     .formatted(d.account().label(), d.value().getId(), d.value().getMessage().getId());
         } catch (Exception e) {
@@ -74,14 +79,15 @@ public class GmailWriteTools {
     public String sendMessage(
             @McpToolParam(description = "Recipient email addresses") List<String> to,
             @McpToolParam(description = "Subject line") String subject,
-            @McpToolParam(description = "Plain text body") String body,
+            @McpToolParam(description = "Plain text body. Optional when `html` is given.", required = false) String body,
+            @McpToolParam(description = HTML_HELP, required = false) String html,
             @McpToolParam(description = "Cc addresses", required = false) List<String> cc,
             @McpToolParam(description = "Bcc addresses", required = false) List<String> bcc,
             @McpToolParam(description = "Gmail message id to reply to; keeps the reply in the same thread",
                     required = false) String replyToMessageId,
             @McpToolParam(description = FROM_HELP, required = false) String account) {
         try {
-            Located<Message> sent = gmail.send(new Draftable(to, subject, body, cc, bcc, replyToMessageId, account));
+            Located<Message> sent = gmail.send(new Draftable(to, subject, body, html, cc, bcc, replyToMessageId, account));
             return "Sent from %s. Message id: %s, thread: %s."
                     .formatted(sent.account().label(), sent.value().getId(), sent.value().getThreadId());
         } catch (Exception e) {

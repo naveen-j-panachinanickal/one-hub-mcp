@@ -37,8 +37,8 @@ public class GmailService {
     public record SearchPage(Account account, List<Message> messages, String nextPageToken) {}
 
     /** Outgoing email as Claude describes it, before an account is chosen. */
-    public record Draftable(List<String> to, String subject, String body, List<String> cc, List<String> bcc,
-                            String replyToMessageId, String account) {}
+    public record Draftable(List<String> to, String subject, String body, String html, List<String> cc,
+                            List<String> bcc, String replyToMessageId, String account) {}
 
     public List<Account> accounts() {
         return accounts.all();
@@ -113,6 +113,7 @@ public class GmailService {
     /** Picks the sending account (the replied-to message's account for replies) and builds the MIME message. */
     private Located<Message> compose(Draftable e) throws Exception {
         if (e.to() == null || e.to().isEmpty()) throw new IllegalArgumentException("At least one recipient is required.");
+        if (isBlank(e.body()) && isBlank(e.html())) throw new IllegalArgumentException("Give a body, an html body, or both.");
         Account from;
         String threadId = null, inReplyTo = null, references = null;
         if (e.replyToMessageId() != null && !e.replyToMessageId().isBlank()) {
@@ -127,7 +128,11 @@ public class GmailService {
             from = accounts.one(e.account());
         }
         String raw = MailText.buildRaw(new MailText.Outgoing(
-                e.to(), e.cc(), e.bcc(), e.subject(), e.body(), inReplyTo, references));
+                e.to(), e.cc(), e.bcc(), e.subject(), e.body(), e.html(), inReplyTo, references));
         return new Located<>(from, new Message().setRaw(raw).setThreadId(threadId));
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
     }
 }

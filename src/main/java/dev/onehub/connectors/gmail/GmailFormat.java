@@ -14,12 +14,18 @@ final class GmailFormat {
                 m.getLabelIds() == null ? "" : String.join(", ", m.getLabelIds()));
     }
 
-    static String full(Message m) {
+    static String full(Message m, BodyFormat format) {
         StringBuilder sb = new StringBuilder(summary(m));
         String cc = MailText.header(m, "Cc");
         if (!cc.isEmpty()) sb.append("\nCc: ").append(cc);
         List<String> atts = MailText.attachments(m.getPayload());
         if (!atts.isEmpty()) sb.append("\nAttachments: ").append(String.join("; ", atts));
-        return sb.append("\n\n").append(MailText.body(m.getPayload())).toString();
+        sb.append("\n\n");
+        if (format == BodyFormat.HTML) {
+            String html = MailText.htmlBody(m.getPayload());
+            return sb.append(html.isEmpty() ? "(This email has no HTML part. Text body:)\n" + MailText.body(m.getPayload())
+                    : html).toString();
+        }
+        return sb.append(MailText.body(m.getPayload())).toString();
     }
 }
