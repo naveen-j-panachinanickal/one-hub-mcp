@@ -50,6 +50,15 @@ class HubOAuthServiceTest {
     }
 
     @Test
+    void tokensSavedBeforeMultiUserBelongToTheOwner() throws Exception {
+        // oauth-store.json as the single-owner version wrote it: no "user" field.
+        java.nio.file.Files.writeString(home.resolve("oauth-store.json"), """
+                {"clients":{},"access":{"%s":{"clientId":"c","scope":"hub","expiresAt":%d}},"refresh":{}}
+                """.formatted(HubOAuthService.hashHex("old-token"), Instant.now().getEpochSecond() + 600));
+        assertEquals("rio", hub().oauth().userFor("old-token"));
+    }
+
+    @Test
     void wrongPasswordIsRefused() throws Exception {
         Hub h = hub();
         h.users().acceptInvite(h.users().invite("ravi"), "friend-pass-1");
