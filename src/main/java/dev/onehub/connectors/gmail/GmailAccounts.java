@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -37,9 +38,14 @@ public class GmailAccounts {
     private final String configuredDefault;
     private final Map<String, String> emails = new ConcurrentHashMap<>();
 
+    @Autowired
     public GmailAccounts(GmailConnector connector, HubProperties props) {
-        this.auth = connector.auth();
-        this.configuredDefault = props.gmail() == null ? null : props.gmail().defaultAccount();
+        this(connector.auth(), props.gmail() == null ? null : props.gmail().defaultAccount());
+    }
+
+    GmailAccounts(GmailAuth auth, String configuredDefault) {
+        this.auth = auth;
+        this.configuredDefault = configuredDefault;
     }
 
     public GmailAuth auth() {
