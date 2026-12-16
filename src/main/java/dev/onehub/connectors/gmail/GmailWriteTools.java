@@ -23,6 +23,9 @@ public class GmailWriteTools {
             + "Sent alongside the plain text so every mail app can show it; if `body` is empty a text version "
             + "is made from the HTML.";
 
+    private static final String ACCOUNT_FOUND_HELP = GmailReadTools.ACCOUNT_HELP + " Found automatically if left out.";
+    private static final String RESTORE_NOTE = " It stays restorable from Trash for 30 days.";
+
     private final GmailService gmail;
 
     public GmailWriteTools(GmailService gmail) {
@@ -93,5 +96,71 @@ public class GmailWriteTools {
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
+    }
+
+    @McpTool(name = "gmail_trash_message", title = "Move email to Trash",
+            description = "Move one message to Trash in its account. It can be restored with gmail_untrash_message "
+                    + "for 30 days, after which Gmail deletes it. This hub never deletes permanently. "
+                    + "Tell the user which account and message first, and get a yes.",
+            annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false,
+                    idempotentHint = true, openWorldHint = false))
+    public String trashMessage(
+            @McpToolParam(description = "Gmail message id") String messageId,
+            @McpToolParam(description = ACCOUNT_FOUND_HELP, required = false) String account) {
+        try {
+            return "Moved to Trash in " + describe(gmail.trashMessage(messageId, account)) + RESTORE_NOTE;
+        } catch (Exception e) {
+            throw GmailErrors.wrap(e);
+        }
+    }
+
+    @McpTool(name = "gmail_untrash_message", title = "Restore email from Trash",
+            description = "Move a message out of Trash, back to where it was.",
+            annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false,
+                    idempotentHint = true, openWorldHint = false))
+    public String untrashMessage(
+            @McpToolParam(description = "Gmail message id") String messageId,
+            @McpToolParam(description = ACCOUNT_FOUND_HELP, required = false) String account) {
+        try {
+            return "Restored from Trash in " + describe(gmail.untrashMessage(messageId, account));
+        } catch (Exception e) {
+            throw GmailErrors.wrap(e);
+        }
+    }
+
+    @McpTool(name = "gmail_trash_thread", title = "Move conversation to Trash",
+            description = "Move every message in a thread (conversation) to Trash. Restorable for 30 days with "
+                    + "gmail_untrash_thread; never deleted permanently by this hub. "
+                    + "Tell the user which account and conversation first, and get a yes.",
+            annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false,
+                    idempotentHint = true, openWorldHint = false))
+    public String trashThread(
+            @McpToolParam(description = "Gmail thread id") String threadId,
+            @McpToolParam(description = ACCOUNT_FOUND_HELP, required = false) String account) {
+        try {
+            return "Moved conversation to Trash in " + describe(gmail.trashThread(threadId, account)) + RESTORE_NOTE;
+        } catch (Exception e) {
+            throw GmailErrors.wrap(e);
+        }
+    }
+
+    @McpTool(name = "gmail_untrash_thread", title = "Restore conversation from Trash",
+            description = "Move every message in a thread (conversation) out of Trash.",
+            annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false,
+                    idempotentHint = true, openWorldHint = false))
+    public String untrashThread(
+            @McpToolParam(description = "Gmail thread id") String threadId,
+            @McpToolParam(description = ACCOUNT_FOUND_HELP, required = false) String account) {
+        try {
+            return "Restored conversation from Trash in " + describe(gmail.untrashThread(threadId, account));
+        } catch (Exception e) {
+            throw GmailErrors.wrap(e);
+        }
+    }
+
+    private static String describe(Located<Message> m) {
+        return "%s: \"%s\" from %s (message %s, thread %s).".formatted(m.account().label(),
+                MailText.header(m.value(), "Subject"), MailText.header(m.value(), "From"),
+                m.value().getId(), m.value().getThreadId());
     }
 }

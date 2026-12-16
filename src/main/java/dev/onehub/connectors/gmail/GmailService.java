@@ -98,6 +98,49 @@ public class GmailService {
         return accounts.locate(account, g -> g.users().messages().modify("me", messageId, req).execute());
     }
 
+    /**
+     * Moves a message to Trash. Gmail empties Trash after 30 days; until then
+     * {@link #untrashMessage} brings it back. Returns the message's headers so the
+     * answer can say what was trashed. There is deliberately no permanent delete.
+     */
+    public Located<Message> trashMessage(String messageId, String account) throws Exception {
+        Located<Message> m = metadata(messageId, account);
+        accounts.gmail(m.account()).users().messages().trash("me", messageId).execute();
+        return m;
+    }
+
+    public Located<Message> untrashMessage(String messageId, String account) throws Exception {
+        Located<Message> m = metadata(messageId, account);
+        accounts.gmail(m.account()).users().messages().untrash("me", messageId).execute();
+        return m;
+    }
+
+    /** Trashes every message in a thread. Returns the thread's first message, for its subject. */
+    public Located<Message> trashThread(String threadId, String account) throws Exception {
+        Located<Message> first = firstOfThread(threadId, account);
+        accounts.gmail(first.account()).users().threads().trash("me", threadId).execute();
+        return first;
+    }
+
+    public Located<Message> untrashThread(String threadId, String account) throws Exception {
+        Located<Message> first = firstOfThread(threadId, account);
+        accounts.gmail(first.account()).users().threads().untrash("me", threadId).execute();
+        return first;
+    }
+
+    private Located<Message> metadata(String messageId, String account) throws Exception {
+        return accounts.locate(account, g -> g.users().messages().get("me", messageId)
+                .setFormat("metadata").setMetadataHeaders(SUMMARY_HEADERS).execute());
+    }
+
+    private Located<Message> firstOfThread(String threadId, String account) throws Exception {
+        Located<Thread> t = accounts.locate(account, g -> g.users().threads().get("me", threadId)
+                .setFormat("metadata").setMetadataHeaders(SUMMARY_HEADERS).execute());
+        List<Message> msgs = t.value().getMessages();
+        if (msgs == null || msgs.isEmpty()) throw new IllegalArgumentException("Thread " + threadId + " has no messages.");
+        return new Located<>(t.account(), msgs.get(0));
+    }
+
     public Located<Draft> createDraft(Draftable email) throws Exception {
         Located<Message> c = compose(email);
         Draft d = accounts.gmail(c.account()).users().drafts()
