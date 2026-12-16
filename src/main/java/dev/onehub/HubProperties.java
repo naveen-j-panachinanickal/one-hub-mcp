@@ -10,7 +10,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "onehub")
 public record HubProperties(String home, String password, String publicUrl, Gmail gmail) {
 
-    public record Gmail(boolean readOnly) {}
+    public record Gmail(boolean readOnly, String defaultAccount) {}
 
     public Path homePath() {
         return Hub.home(home);

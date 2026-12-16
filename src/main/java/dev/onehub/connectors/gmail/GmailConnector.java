@@ -30,12 +30,20 @@ public class GmailConnector implements Connector {
     @Override
     public Status status() {
         if (!auth.hasCredentialsFile()) return new Status(false, "Google OAuth client file missing");
-        if (!auth.isLinked()) return new Status(false, "no account linked (run link-gmail)");
-        try {
-            String email = auth.gmail().users().getProfile("me").execute().getEmailAddress();
-            return new Status(true, "linked to " + email + (auth.readOnly() ? " (read-only)" : ""));
-        } catch (Exception e) {
-            return new Status(false, "linked but Google refused: " + GmailErrors.message(e));
+        java.util.List<String> names = auth.accountNames();
+        if (names.isEmpty()) return new Status(false, "no account linked (run link-gmail <name>)");
+        java.util.List<String> rows = new java.util.ArrayList<>();
+        boolean anyReady = false;
+        for (String name : names) {
+            try {
+                String email = auth.gmail(name).users().getProfile("me").execute().getEmailAddress();
+                rows.add(name + " = " + email);
+                anyReady = true;
+            } catch (Exception e) {
+                rows.add(name + " = not working (" + GmailErrors.message(e) + "; run link-gmail " + name + " again)");
+            }
         }
+        return new Status(anyReady, names.size() + " account(s) linked: " + String.join("; ", rows)
+                + (auth.readOnly() ? " (read-only)" : ""));
     }
 }
