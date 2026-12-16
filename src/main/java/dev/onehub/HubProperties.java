@@ -1,17 +1,22 @@
 package dev.onehub;
 
 import java.nio.file.Path;
+import java.util.Locale;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * Settings from application.properties or environment variables
- * (ONEHUB_HOME, ONEHUB_PASSWORD, ONEHUB_ADMIN_USER, ONEHUB_PUBLIC_URL, ONEHUB_GMAIL_READ_ONLY).
+ * (ONEHUB_HOME, ONEHUB_OWNER_EMAIL, ONEHUB_PUBLIC_URL, ONEHUB_GMAIL_READ_ONLY).
+ *
+ * <p>{@code password} and {@code adminUser} are from the earlier password sign-in and
+ * are only read to keep old data working.
  */
 @ConfigurationProperties(prefix = "onehub")
-public record HubProperties(String home, String password, String adminUser, String publicUrl, Gmail gmail) {
+public record HubProperties(String home, String ownerEmail, String password, String adminUser, String publicUrl,
+                            Gmail gmail) {
 
-    /** Name of the hub's owner when none is configured. */
-    public static final String DEFAULT_ADMIN = "admin";
+    /** Hub account of the owner when no ONEHUB_OWNER_EMAIL is set (local mode). */
+    public static final String LOCAL_OWNER = "owner@localhost";
 
     public record Gmail(boolean readOnly, String defaultAccount) {}
 
@@ -19,9 +24,14 @@ public record HubProperties(String home, String password, String adminUser, Stri
         return Hub.home(home);
     }
 
-    /** The owner's user name: they sign in with ONEHUB_PASSWORD and can invite others. */
-    public String admin() {
-        return adminUser == null || adminUser.isBlank() ? DEFAULT_ADMIN : adminUser.trim().toLowerCase(java.util.Locale.ROOT);
+    /** The owner's main Gmail address: their hub account. Only they can add other people. */
+    public String owner() {
+        return ownerEmail == null || ownerEmail.isBlank() ? LOCAL_OWNER : Hub.normalizeEmail(ownerEmail);
+    }
+
+    /** User name of the owner under the earlier password sign-in, if one was set. */
+    public String legacyAdmin() {
+        return adminUser == null || adminUser.isBlank() ? "admin" : adminUser.trim().toLowerCase(Locale.ROOT);
     }
 
     public String baseUrl() {

@@ -36,20 +36,17 @@ public class WebSessions implements HubUsers.RemovalListener {
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final Map<String, String> notices = new ConcurrentHashMap<>();
     private final boolean secure;
-    private int failures;
-    private long lockedUntil;
 
     public WebSessions(HubProperties props) {
         this.secure = props.baseUrl().startsWith("https://");
     }
 
-    public Session start(String user, HttpServletResponse res) {
+    /** Starts a session for {@code user}; returns the Set-Cookie header value to send. */
+    public String start(String user) {
         dropExpired();
         String id = random();
-        Session s = new Session(user, random(), System.currentTimeMillis() + TTL_MS);
-        sessions.put(id, s);
-        res.addHeader("Set-Cookie", cookie(id, TTL_MS / 1000));
-        return s;
+        sessions.put(id, new Session(user, random(), System.currentTimeMillis() + TTL_MS));
+        return cookie(id, TTL_MS / 1000);
     }
 
     /** The signed-in session for this browser, or null. */
@@ -96,23 +93,6 @@ public class WebSessions implements HubUsers.RemovalListener {
     @Override
     public void userRemoved(String user) {
         endAll(user);
-    }
-
-    // ---- brute-force guard for the sign-in form ----
-
-    public synchronized boolean locked() {
-        return System.currentTimeMillis() < lockedUntil;
-    }
-
-    public synchronized void failed() {
-        if (++failures >= 5) {
-            lockedUntil = System.currentTimeMillis() + 60_000;
-            failures = 0;
-        }
-    }
-
-    public synchronized void succeeded() {
-        failures = 0;
     }
 
     // ---- helpers ----

@@ -25,10 +25,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The hub's web dashboard at {@code /dashboard}: sign in with your hub name and
- * password to see your linked accounts (each app draws its own card), the steps
- * to connect Claude, and, for the owner, who can use the hub, with invites.
- * Also the invite page at {@code /invite}, where a friend picks their password.
+ * The hub's web dashboard at {@code /dashboard}: sign in with Google to see your
+ * linked accounts (each app draws its own card), the steps to connect Claude,
+ * and, for the owner, who can use the hub.
  */
 @RestController
 @Profile("!stdio")
@@ -37,14 +36,16 @@ public class DashboardController {
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy").withZone(ZoneOffset.UTC);
 
     private final HubUsers users;
+    private final HubSignIn signIn;
     private final WebSessions sessions;
     private final List<Connector> connectors;
     private final String base;
     private final String version;
 
-    public DashboardController(HubUsers users, WebSessions sessions, List<Connector> connectors, HubProperties props,
-                               @Value("${spring.ai.mcp.server.version:}") String version) {
+    public DashboardController(HubUsers users, HubSignIn signIn, WebSessions sessions, List<Connector> connectors,
+                               HubProperties props, @Value("${spring.ai.mcp.server.version:}") String version) {
         this.users = users;
+        this.signIn = signIn;
         this.sessions = sessions;
         this.connectors = connectors;
         this.base = props.baseUrl();
@@ -57,22 +58,18 @@ public class DashboardController {
     public ResponseEntity<String> dashboard(HttpServletRequest req) {
         Session s = sessions.current(req);
         if (s == null) return html(HttpStatus.OK, loginPage(null));
-        return html(HttpStatus.OK, dashboardPage(s, sessions.takeNotice(req), null));
+        return html(HttpStatus.OK, dashboardPage(s, sessions.takeNotice(req)));
     }
 
     @PostMapping(path = "/dashboard/login", produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> login(HttpServletResponse res,
-                                        @RequestParam(value = "username", required = false) String username,
-                                        @RequestParam(value = "password", required = false) String password) {
-        if (sessions.locked()) return html(HttpStatus.TOO_MANY_REQUESTS, loginPage("Too many wrong tries. Wait a minute."));
-        String user = users.authenticate(username, password);
-        if (user == null) {
-            sessions.failed();
-            return html(HttpStatus.UNAUTHORIZED, loginPage("Wrong name or password."));
+    public ResponseEntity<String> login() {
+        try {
+            String google = signIn.start(user -> ResponseEntity.status(HttpStatus.SEE_OTHER)
+                    .header("Set-Cookie", sessions.start(user)).location(URI.create("/dashboard")).build());
+            return redirect(google);
+        } catch (Exception e) {
+            return html(HttpStatus.SERVICE_UNAVAILABLE, loginPage(e.getMessage()));
         }
-        sessions.succeeded();
-        sessions.start(user, res);
-        return redirect("/dashboard");
     }
 
     @PostMapping(path = "/dashboard/logout")
@@ -81,114 +78,55 @@ public class DashboardController {
         return redirect("/dashboard");
     }
 
-    // ---- owner: invite and remove people ----
+    // ---- owner: add and remove people ----
 
-    @PostMapping(path = "/dashboard/invite", produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> invite(HttpServletRequest req, @RequestParam("csrf") String csrf,
-                                         @RequestParam("name") String name) {
+    @PostMapping(path = "/dashboard/users/add")
+    public ResponseEntity<String> add(HttpServletRequest req, @RequestParam("csrf") String csrf,
+                                      @RequestParam("email") String email) {
         Session s = sessions.forPost(req, csrf);
-        if (s == null || !users.isAdmin(s.user())) return redirect("/dashboard");
+        if (s == null || !users.isOwner(s.user())) return redirect("/dashboard");
         try {
-            String link = inviteLink(users.invite(name));
-            // Shown once, on this page only: the link itself is never stored.
-            return html(HttpStatus.OK, dashboardPage(s, null, new Invite(HubUsers.normalizeName(name), link)));
-        } catch (Exception e) {
-            sessions.notice(req, e.getMessage());
-            return redirect("/dashboard");
-        }
-    }
-
-    @PostMapping(path = "/dashboard/users/remove")
-    public ResponseEntity<String> remove(HttpServletRequest req, @RequestParam("csrf") String csrf,
-                                         @RequestParam("name") String name) {
-        Session s = sessions.forPost(req, csrf);
-        if (s == null || !users.isAdmin(s.user())) return redirect("/dashboard");
-        try {
-            sessions.notice(req, users.remove(name) ? "Removed " + name + " and everything the hub kept for them."
-                    : "No user called " + name + ".");
+            sessions.notice(req, "Added " + users.add(email) + ". They can now sign in with Google at " + base
+                    + "/dashboard. Also add the address as a test user in Google Cloud (Google Auth Platform, Audience).");
         } catch (Exception e) {
             sessions.notice(req, e.getMessage());
         }
         return redirect("/dashboard");
     }
 
-    public String inviteLink(String token) {
-        return base + "/invite?token=" + token;
-    }
-
-    // ---- invite page (for the friend) ----
-
-    @GetMapping(path = "/invite", produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> invitePage(@RequestParam(value = "token", required = false) String token) {
-        String name = users.invitedName(token);
-        if (name == null) return html(HttpStatus.BAD_REQUEST, Html.message("Invite",
-                "This invite link is wrong, used or expired. Ask the hub owner for a new one.", true));
-        return html(HttpStatus.OK, invitePage(token, name, null));
-    }
-
-    @PostMapping(path = "/invite", produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> acceptInvite(HttpServletResponse res, @RequestParam("token") String token,
-                                               @RequestParam("password") String password,
-                                               @RequestParam("password2") String password2) {
-        String name = users.invitedName(token);
-        if (name == null) return invitePage(token);
-        if (!password.equals(password2)) return html(HttpStatus.BAD_REQUEST, invitePage(token, name, "The two passwords differ."));
+    @PostMapping(path = "/dashboard/users/remove")
+    public ResponseEntity<String> remove(HttpServletRequest req, @RequestParam("csrf") String csrf,
+                                         @RequestParam("email") String email) {
+        Session s = sessions.forPost(req, csrf);
+        if (s == null || !users.isOwner(s.user())) return redirect("/dashboard");
         try {
-            users.acceptInvite(token, password);
-        } catch (IllegalArgumentException e) {
-            return html(HttpStatus.BAD_REQUEST, invitePage(token, name, e.getMessage()));
+            sessions.notice(req, users.remove(email) ? "Removed " + email + " and everything the hub kept for them."
+                    : email + " wasn't on the hub.");
+        } catch (Exception e) {
+            sessions.notice(req, e.getMessage());
         }
-        sessions.start(name, res);
         return redirect("/dashboard");
     }
 
     // ---- pages ----
 
-    record Invite(String name, String link) {}
-
     private String loginPage(String error) {
-        return Html.page("One Hub", "<h2>One Hub</h2><p>Sign in to manage your connected accounts.</p>"
+        return Html.page("One Hub", "<h2>One Hub</h2><p>Sign in with your main Gmail to manage your connected accounts.</p>"
                 + (error == null ? "" : "<p class=\"err\">" + esc(error) + "</p>")
                 + "<form class=\"stack\" method=\"post\" action=\"/dashboard/login\">"
-                + "<label>Your name on this hub<input name=\"username\" autocomplete=\"username\" autofocus "
-                + "placeholder=\"leave empty if you are the owner\"></label>"
-                + "<label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\" required></label>"
-                + "<button class=\"primary\">Sign in</button></form>");
+                + "<button class=\"primary\">Sign in with Google</button></form>"
+                + "<p class=\"muted\">Google also asks to let the hub use that Gmail, so it's linked in the same step.</p>");
     }
 
-    private String invitePage(String token, String name, String error) {
-        return Html.page("Join One Hub", "<h2>Welcome, " + esc(name) + "</h2>"
-                + "<p>You've been invited to One Hub, a connector that lets Claude use your Gmail (and more apps later). "
-                + "Choose a password for your hub account. Your hub name is <b>" + esc(name) + "</b>.</p>"
-                + (error == null ? "" : "<p class=\"err\">" + esc(error) + "</p>")
-                + "<form class=\"stack\" method=\"post\" action=\"/invite\">"
-                + "<input type=\"hidden\" name=\"token\" value=\"" + esc(token) + "\">"
-                + "<input type=\"hidden\" name=\"username\" value=\"" + esc(name) + "\" autocomplete=\"username\">"
-                + "<label>Password (10+ characters)<input type=\"password\" name=\"password\" minlength=\"10\" "
-                + "autocomplete=\"new-password\" required autofocus></label>"
-                + "<label>Same password again<input type=\"password\" name=\"password2\" minlength=\"10\" "
-                + "autocomplete=\"new-password\" required></label>"
-                + "<button class=\"primary\">Create my account</button></form>"
-                + "<p class=\"muted\">The hub's owner runs this server. Your Google sign-in is stored on it so Claude "
-                + "can reach your mail for you.</p>");
-    }
-
-    private String dashboardPage(Session s, String notice, Invite invite) {
+    private String dashboardPage(Session s, String notice) {
         StringBuilder b = new StringBuilder()
                 .append("<nav><h2>One Hub</h2><form method=\"post\" action=\"/dashboard/logout\">")
-                .append("<span class=\"muted\">Signed in as <b>").append(esc(s.user())).append("</b></span> ")
+                .append("<span class=\"muted\">").append(esc(s.user())).append("</span> ")
                 .append("<button>Sign out</button></form></nav>");
         if (notice != null) b.append("<p class=\"ok\">").append(esc(notice)).append("</p>");
-        if (invite != null) {
-            b.append("<div class=\"card\"><h3>Invite link for ").append(esc(invite.name())).append("</h3>")
-                    .append("<p>Send this to them. It works once, for 48 hours, and is shown only now:</p>")
-                    .append("<p class=\"copy\">").append(esc(invite.link())).append("</p>")
-                    .append("<p class=\"muted\">Also add their Gmail address as a test user in Google Cloud ")
-                    .append("(Google Auth Platform, Audience), or Google will refuse their sign-in.</p></div>");
-        }
         for (Connector c : connectors) b.append(c.dashboardHtml(s.user(), s.csrf()));
         b.append(connectCard(s.user()));
-        if (users.isAdmin(s.user())) b.append(adminCard(s));
+        if (users.isOwner(s.user())) b.append(ownerCard(s));
         b.append("<p class=\"muted\">One Hub ").append(esc(version)).append("</p>");
         return Html.page("One Hub dashboard", b.toString());
     }
@@ -197,33 +135,31 @@ public class DashboardController {
         return "<div class=\"card\"><h3>Connect Claude</h3><ol>"
                 + "<li>In Claude, open <b>Settings, Connectors</b> and choose <b>Add custom connector</b>.</li>"
                 + "<li>Name it <b>One For Many</b> and paste this URL: <span class=\"copy\">" + esc(base) + "/mcp</span></li>"
-                + "<li>Click <b>Connect</b> and sign in with your hub name <b>" + esc(user) + "</b> and password.</li>"
-                + "<li>Ask Claude, e.g. \"link my Gmail as personal\" or \"what's new in my inbox?\".</li>"
+                + "<li>Click <b>Connect</b>, then <b>Continue with Google</b>, and pick <b>" + esc(user) + "</b>.</li>"
+                + "<li>Ask Claude, e.g. \"what's new in my inbox?\" or \"send this from work\".</li>"
                 + "</ol></div>";
     }
 
-    private String adminCard(Session s) {
+    private String ownerCard(Session s) {
         StringBuilder b = new StringBuilder("<div class=\"card\"><h3>People (owner only)</h3>");
         for (HubUsers.User u : users.list()) {
-            b.append("<div class=\"row\"><b>").append(esc(u.name())).append("</b>");
-            if (u.admin()) {
+            b.append("<div class=\"row\"><b>").append(esc(u.email())).append("</b>");
+            if (u.owner()) {
                 b.append(" <span class=\"muted\">owner</span>");
             } else {
-                b.append(" <span class=\"muted\">joined ").append(DAY.format(Instant.ofEpochSecond(u.created())))
+                b.append(" <span class=\"muted\">added ").append(DAY.format(Instant.ofEpochSecond(u.added())))
                         .append("</span><form method=\"post\" action=\"/dashboard/users/remove\">")
-                        .append(csrf(s)).append("<input type=\"hidden\" name=\"name\" value=\"").append(esc(u.name()))
+                        .append(csrf(s)).append("<input type=\"hidden\" name=\"email\" value=\"").append(esc(u.email()))
                         .append("\"><button class=\"danger\">Remove</button></form>");
             }
             b.append("</div>");
         }
-        List<String> pending = users.pendingInvites();
-        if (!pending.isEmpty()) {
-            b.append("<p class=\"muted\">Invited, not joined yet: ").append(esc(String.join(", ", pending))).append("</p>");
-        }
-        return b.append("<form class=\"row\" method=\"post\" action=\"/dashboard/invite\">").append(csrf(s))
-                .append("<input name=\"name\" placeholder=\"friend's name, e.g. ravi\" required>")
-                .append("<button class=\"primary\">Create invite link</button></form>")
-                .append("<p class=\"muted\">Removing someone deletes their linked accounts from the hub and signs them out.</p>")
+        return b.append("<form class=\"row\" method=\"post\" action=\"/dashboard/users/add\">").append(csrf(s))
+                .append("<input type=\"email\" name=\"email\" placeholder=\"friend's main Gmail\" required size=\"28\">")
+                .append("<button class=\"primary\">Add person</button></form>")
+                .append("<p class=\"muted\">They sign in with Google using that address; there's nothing to send them but ")
+                .append("the dashboard link. While the Google app is in testing, also add the address as a test user in ")
+                .append("Google Cloud. Removing someone deletes their linked mailboxes from the hub and signs them out.</p>")
                 .append("</div>").toString();
     }
 

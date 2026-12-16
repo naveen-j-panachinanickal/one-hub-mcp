@@ -19,69 +19,44 @@ class HubUsersTest {
     HubUsers users() throws Exception {
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         beans.registerSingleton("listener", (HubUsers.RemovalListener) removed::add);
-        return new HubUsers(home, "rio", "owner-password-123", JsonMapper.builder().build(),
+        return new HubUsers(home, "Rio@Gmail.com", JsonMapper.builder().build(),
                 beans.getBeanProvider(HubUsers.RemovalListener.class));
     }
 
     @Test
-    void ownerSignsInWithHubPasswordWithOrWithoutName() throws Exception {
+    void onlyTheOwnerAndAddedPeopleGetIn() throws Exception {
         HubUsers u = users();
-        assertEquals("rio", u.authenticate("", "owner-password-123"));
-        assertEquals("rio", u.authenticate("Rio", "owner-password-123"));
-        assertNull(u.authenticate("rio", "wrong"));
+        assertTrue(u.exists("rio@gmail.com"));
+        assertFalse(u.exists("ravi@gmail.com"));
+        assertEquals("ravi@gmail.com", u.add(" Ravi@Gmail.com "));
+        assertTrue(users().exists("ravi@gmail.com"), "the list survives a restart");
     }
 
     @Test
-    void inviteLetsFriendPickOwnPasswordOnce() throws Exception {
+    void rejectsNonEmailsAndDuplicates() throws Exception {
         HubUsers u = users();
-        String token = u.invite("Ravi");
-        assertEquals("ravi", u.invitedName(token));
-        assertEquals("ravi", u.acceptInvite(token, "friend-pass-1"));
-        assertEquals("ravi", u.authenticate("ravi", "friend-pass-1"));
-        assertNull(u.authenticate("ravi", "owner-password-123"), "the owner's password must not open a friend's account");
-        assertNull(u.invitedName(token), "an invite works only once");
-        assertThrows(IllegalArgumentException.class, () -> u.acceptInvite(token, "another-pass-1"));
+        assertThrows(IllegalArgumentException.class, () -> u.add("ravi"));
+        assertThrows(IllegalArgumentException.class, () -> u.add("../x@y.com"));
+        assertThrows(IllegalArgumentException.class, () -> u.add("rio@gmail.com"));
     }
 
     @Test
-    void usersSurviveRestartWithoutPlainPasswordsOnDisk() throws Exception {
-        String token = users().invite("ravi");
-        users().acceptInvite(token, "friend-pass-1");
-        assertEquals("ravi", users().authenticate("ravi", "friend-pass-1"));
-        String saved = Files.readString(home.resolve("users.json"));
-        assertFalse(saved.contains("friend-pass-1"));
-        assertFalse(saved.contains(token));
-    }
-
-    @Test
-    void rejectsShortPasswordsBadNamesAndDuplicates() throws Exception {
+    void removingSomeoneDeletesTheirFolderAndTellsApps() throws Exception {
         HubUsers u = users();
-        assertThrows(IllegalArgumentException.class, () -> u.invite("rio"));
-        assertThrows(IllegalArgumentException.class, () -> u.invite("../etc"));
-        String token = u.invite("ravi");
-        assertThrows(IllegalArgumentException.class, () -> u.acceptInvite(token, "short"));
-        u.acceptInvite(token, "friend-pass-1");
-        assertThrows(IllegalArgumentException.class, () -> u.invite("ravi"));
-    }
-
-    @Test
-    void removingAUserDeletesTheirFolderAndTellsApps() throws Exception {
-        HubUsers u = users();
-        u.acceptInvite(u.invite("ravi"), "friend-pass-1");
-        Path theirs = home.resolve("users/ravi/gmail-tokens");
+        u.add("ravi@gmail.com");
+        Path theirs = home.resolve("users/ravi_at_gmail.com/gmail-tokens");
         Files.createDirectories(theirs);
         Files.writeString(theirs.resolve("StoredCredential"), "secret");
-        assertTrue(u.remove("ravi"));
-        assertFalse(Files.exists(home.resolve("users/ravi")));
-        assertFalse(u.exists("ravi"));
-        assertNull(u.authenticate("ravi", "friend-pass-1"));
-        assertEquals(List.of("ravi"), removed);
-        assertThrows(IllegalArgumentException.class, () -> u.remove("rio"));
+        assertTrue(u.remove("ravi@gmail.com"));
+        assertFalse(Files.exists(home.resolve("users/ravi_at_gmail.com")));
+        assertFalse(u.exists("ravi@gmail.com"));
+        assertEquals(List.of("ravi@gmail.com"), removed);
+        assertThrows(IllegalArgumentException.class, () -> u.remove("rio@gmail.com"));
     }
 
     @Test
-    void ownerPasswordMustBeLong() {
-        assertThrows(IllegalStateException.class, () -> new HubUsers(home, "rio", "short", JsonMapper.builder().build(),
-                new DefaultListableBeanFactory().getBeanProvider(HubUsers.RemovalListener.class)));
+    void readsTheOldPasswordUsersFileWithoutKeepingAnyone() throws Exception {
+        Files.writeString(home.resolve("users.json"), "{\"users\":{\"ravi\":{\"salt\":\"a\",\"hash\":\"b\",\"created\":1}},\"invites\":{}}");
+        assertEquals(1, users().list().size());
     }
 }

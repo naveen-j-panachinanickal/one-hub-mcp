@@ -1,5 +1,8 @@
 package dev.onehub.connectors;
 
+import dev.onehub.google.GoogleWeb;
+import java.util.List;
+
 /**
  * Every app that plugs into the hub implements this and exposes its tools as
  * {@code @McpTool} methods named {@code <id>_<action>}. All apps share one MCP
@@ -21,6 +24,17 @@ public interface Connector {
     default String dashboardHtml(String user, String csrf) {
         return "";
     }
+
+    /**
+     * Extra Google scopes to ask for when someone signs in to the hub with Google,
+     * so their main account is linked in the same step (Gmail asks for mail access).
+     */
+    default List<String> signInScopes() {
+        return List.of();
+    }
+
+    /** Called after a Google sign-in to the hub, with whatever the person allowed. */
+    default void onGoogleSignIn(String user, GoogleWeb.Grant grant) throws Exception {}
 
     record Status(boolean ready, String detail) {}
 }

@@ -2,7 +2,6 @@ package dev.onehub.users;
 
 import dev.onehub.HubProperties;
 import io.modelcontextprotocol.common.McpTransportContext;
-import java.util.List;
 import java.util.stream.Collectors;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
@@ -24,41 +23,39 @@ public class HubAdminTools {
         this.base = props.baseUrl();
     }
 
-    @McpTool(name = "hub_invite_user", title = "Invite someone to the hub",
-            description = "Owner only. Create a one-time invite link (valid 48 hours) for a friend to join this hub with "
-                    + "their own password and their own linked accounts. Give the link to the owner to send on.",
+    @McpTool(name = "hub_add_user", title = "Let someone use the hub",
+            description = "Owner only. Let a friend use this hub with their own mailboxes: they sign in with Google using "
+                    + "this main Gmail address.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, openWorldHint = false))
-    public String invite(McpTransportContext ctx,
-            @McpToolParam(description = "The friend's hub name: 1-32 lowercase letters, digits, - or _, e.g. ravi") String name) {
+    public String add(McpTransportContext ctx,
+            @McpToolParam(description = "The friend's main Gmail address") String email) {
         requireOwner(ctx);
-        String link = base + "/invite?token=" + users.invite(name);
-        return "Invite link for " + HubUsers.normalizeName(name) + " (works once, for 48 hours):\n" + link
-                + "\n\nAlso add their Gmail address as a test user in Google Cloud (Google Auth Platform, Audience), "
-                + "or Google will refuse their sign-in while the app is in testing.";
+        String added = users.add(email);
+        return "Added " + added + ". Send them " + base + "/dashboard (sign in with Google), and the connector URL "
+                + base + "/mcp for Claude. While the Google app is in testing, also add " + added
+                + " as a test user in Google Cloud (Google Auth Platform, Audience), or Google will refuse their sign-in.";
     }
 
     @McpTool(name = "hub_list_users", title = "List hub users",
-            description = "Owner only. List the people who can use this hub and pending invites.",
+            description = "Owner only. List the main Gmail addresses that can use this hub.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
     public String list(McpTransportContext ctx) {
         requireOwner(ctx);
-        String people = users.list().stream().map(u -> "- " + u.name() + (u.admin() ? " (owner)" : ""))
+        return "Hub users:\n" + users.list().stream().map(u -> "- " + u.email() + (u.owner() ? " (owner)" : ""))
                 .collect(Collectors.joining("\n"));
-        List<String> pending = users.pendingInvites();
-        return "Hub users:\n" + people + (pending.isEmpty() ? "" : "\nInvited, not joined yet: " + String.join(", ", pending));
     }
 
     @McpTool(name = "hub_remove_user", title = "Remove a hub user",
             description = "Owner only. Remove someone from the hub: deletes their saved sign-ins to Gmail and other "
                     + "apps on the hub and signs them out (their mail itself is not touched). Confirm with the owner first.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = true, openWorldHint = false))
-    public String remove(McpTransportContext ctx, @McpToolParam(description = "The user's hub name") String name)
+    public String remove(McpTransportContext ctx, @McpToolParam(description = "Their main Gmail address") String email)
             throws Exception {
         requireOwner(ctx);
-        return users.remove(name) ? "Removed " + name + "." : "No user or invite called " + name + ".";
+        return users.remove(email) ? "Removed " + email + "." : email + " wasn't on the hub.";
     }
 
     private void requireOwner(McpTransportContext ctx) {
-        if (!callers.isAdmin(ctx)) throw new IllegalStateException("Only the hub's owner can manage users.");
+        if (!callers.isOwner(ctx)) throw new IllegalStateException("Only the hub's owner can manage users.");
     }
 }

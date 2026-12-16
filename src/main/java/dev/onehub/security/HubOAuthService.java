@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>When you add the hub as a custom connector, Claude registers itself here
  * (Dynamic Client Registration), sends you to /authorize, and gets a code back
- * once you type your hub name and password. Codes need PKCE (S256). Access tokens
+ * once you sign in with Google. Codes need PKCE (S256). Access tokens
  * last an hour; refresh tokens last 30 days and work once each (rotation). Every
  * token remembers which hub user it belongs to, which is how tool calls know
  * whose mailboxes to use. Only hashes of tokens are stored, in
@@ -63,8 +63,6 @@ public class HubOAuthService implements HubUsers.RemovalListener {
     private final Store store;
     private final Map<String, AuthRequest> pending = new ConcurrentHashMap<>();
     private final Map<String, AuthRequest> codes = new ConcurrentHashMap<>();
-    private int failedLogins;
-    private long lockedUntil;
 
     public HubOAuthService(HubProperties props, HubUsers users, JsonMapper json) throws Exception {
         this.users = users;
@@ -129,26 +127,20 @@ public class HubOAuthService implements HubUsers.RemovalListener {
         pending.remove(requestId);
     }
 
-    /** Checks the user's name and password. Returns a code, or throws with a message for the consent page. */
-    public synchronized String approve(String requestId, String username, String password) {
+    /**
+     * Finishes a sign-in once Google has confirmed who the person is. Returns a
+     * code for Claude, or throws if that address may not use the hub.
+     */
+    public synchronized String approveFor(String requestId, String email) {
         AuthRequest r = pending(requestId);
         if (r == null) throw new OAuthException("expired", "This sign-in request expired. Start again from Claude.");
-        if (System.currentTimeMillis() < lockedUntil) {
-            throw new OAuthException("locked", "Too many wrong passwords. Wait a minute and try again.");
+        if (!users.exists(email)) {
+            throw new OAuthException("access_denied", email + " isn't on this hub. Ask the hub's owner to add you.");
         }
-        String user = users.authenticate(username, password);
-        if (user == null) {
-            if (++failedLogins >= 5) {
-                lockedUntil = System.currentTimeMillis() + 60_000;
-                failedLogins = 0;
-            }
-            throw new OAuthException("wrong_password", "Wrong name or password.");
-        }
-        failedLogins = 0;
         pending.remove(requestId);
         String code = randomToken();
         codes.put(code, new AuthRequest(r.client(), r.redirectUri(), r.state(), r.codeChallenge(), r.scope(),
-                Instant.now().getEpochSecond(), user));
+                Instant.now().getEpochSecond(), email));
         return code;
     }
 
@@ -210,8 +202,9 @@ public class HubOAuthService implements HubUsers.RemovalListener {
         revokeUser(user);
     }
 
+    /** Tokens from before Google sign-in have no user, or a short user name: those were all the owner's. */
     private String ownerOf(StoredToken t) {
-        return t.user() == null ? users.admin() : t.user();
+        return t.user() == null || !t.user().contains("@") ? users.owner() : t.user();
     }
 
     private Tokens issue(String clientId, String scope, String user) {

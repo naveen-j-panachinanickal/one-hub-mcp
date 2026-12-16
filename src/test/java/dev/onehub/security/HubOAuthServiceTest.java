@@ -22,7 +22,7 @@ class HubOAuthServiceTest {
     record Hub(HubUsers users, HubOAuthService oauth) {}
 
     Hub hub() throws Exception {
-        HubProperties props = new HubProperties(home.toString(), "owner-password-123", "rio", "https://hub.example", null);
+        HubProperties props = new HubProperties(home.toString(), "rio@gmail.com", null, null, "https://hub.example", null);
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         HubUsers users = new HubUsers(props, JsonMapper.builder().build(), beans.getBeanProvider(HubUsers.RemovalListener.class));
         HubOAuthService oauth = new HubOAuthService(props, users, JsonMapper.builder().build());
@@ -31,21 +31,21 @@ class HubOAuthServiceTest {
     }
 
     /** Runs the whole sign-in as Claude would and returns the access token. */
-    static String signIn(HubOAuthService oauth, String name, String password) {
+    static String signIn(HubOAuthService oauth, String email) {
         Client c = oauth.register("Claude", List.of("https://claude.ai/api/mcp/auth_callback"));
         String verifier = "v".repeat(50);
         String id = oauth.startAuthorization(new AuthRequest(c, c.redirectUris().get(0), "s",
                 HubOAuthService.pkceChallenge(verifier), "hub", Instant.now().getEpochSecond(), null));
-        String code = oauth.approve(id, name, password);
+        String code = oauth.approveFor(id, email);
         return oauth.exchangeCode(c.clientId(), code, verifier, null).accessToken();
     }
 
     @Test
     void tokensRememberWhoSignedIn() throws Exception {
         Hub h = hub();
-        h.users().acceptInvite(h.users().invite("ravi"), "friend-pass-1");
-        assertEquals("rio", h.oauth().userFor(signIn(h.oauth(), "", "owner-password-123")));
-        assertEquals("ravi", h.oauth().userFor(signIn(h.oauth(), "ravi", "friend-pass-1")));
+        h.users().add("ravi@gmail.com");
+        assertEquals("rio@gmail.com", h.oauth().userFor(signIn(h.oauth(), "rio@gmail.com")));
+        assertEquals("ravi@gmail.com", h.oauth().userFor(signIn(h.oauth(), "ravi@gmail.com")));
         assertNull(h.oauth().userFor("made-up"));
     }
 
@@ -55,22 +55,29 @@ class HubOAuthServiceTest {
         java.nio.file.Files.writeString(home.resolve("oauth-store.json"), """
                 {"clients":{},"access":{"%s":{"clientId":"c","scope":"hub","expiresAt":%d}},"refresh":{}}
                 """.formatted(HubOAuthService.hashHex("old-token"), Instant.now().getEpochSecond() + 600));
-        assertEquals("rio", hub().oauth().userFor("old-token"));
+        assertEquals("rio@gmail.com", hub().oauth().userFor("old-token"));
     }
 
     @Test
-    void wrongPasswordIsRefused() throws Exception {
+    void tokensFromThePasswordSignInBelongToTheOwner() throws Exception {
+        java.nio.file.Files.writeString(home.resolve("oauth-store.json"), """
+                {"clients":{},"access":{"%s":{"clientId":"c","scope":"hub","expiresAt":%d,"user":"rio"}},"refresh":{}}
+                """.formatted(HubOAuthService.hashHex("pw-era-token"), Instant.now().getEpochSecond() + 600));
+        assertEquals("rio@gmail.com", hub().oauth().userFor("pw-era-token"));
+    }
+
+    @Test
+    void peopleNotOnTheHubAreRefused() throws Exception {
         Hub h = hub();
-        h.users().acceptInvite(h.users().invite("ravi"), "friend-pass-1");
-        assertThrows(OAuthException.class, () -> signIn(h.oauth(), "ravi", "owner-password-123"));
+        assertThrows(OAuthException.class, () -> signIn(h.oauth(), "stranger@gmail.com"));
     }
 
     @Test
     void removedUsersTokensStopWorking() throws Exception {
         Hub h = hub();
-        h.users().acceptInvite(h.users().invite("ravi"), "friend-pass-1");
-        String token = signIn(h.oauth(), "ravi", "friend-pass-1");
-        h.users().remove("ravi");
+        h.users().add("ravi@gmail.com");
+        String token = signIn(h.oauth(), "ravi@gmail.com");
+        h.users().remove("ravi@gmail.com");
         assertNull(h.oauth().userFor(token));
     }
 }
