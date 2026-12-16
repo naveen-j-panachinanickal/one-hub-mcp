@@ -1,0 +1,183 @@
+# One Hub (Java)
+
+One Hub is your own **custom connector for Claude**. It is one server that holds many apps.
+Gmail is the first app. Later apps (Calendar, a railway app, anything with an API) plug into the
+same server, so Claude sees a single connector and can use the apps together.
+
+Built with **Java 21, Spring Boot 4.2, Spring AI 2.1 (MCP server)** and **Google's official Gmail Java client**.
+
+---
+
+## How it works (the 2-minute version)
+
+**MCP** (Model Context Protocol) is the standard Claude uses to talk to connectors. A connector is
+just a server that says "here are my tools" and runs them when Claude asks.
+
+```
+ You: "Summarise my unread emails"
+        │
+        ▼
+ Claude ──MCP──▶ One Hub (this app) ──Gmail API──▶ your Gmail
+   ▲                 │
+   └──── results ────┘
+```
+
+1. In Java, a tool is a normal method with `@McpTool` on it. Spring AI finds these methods, turns
+   their parameters into a schema, and tells Claude about them.
+2. When Claude calls `gmail_search_messages`, Spring AI runs your method and sends back the text it returns.
+3. The method uses Google's Gmail client with **your** saved Google sign-in.
+
+There are two separate sign-ins, and it helps to keep them apart:
+
+| Sign-in | Who signs in | Where | Why |
+| --- | --- | --- | --- |
+| Google | You, once | `link-gmail` command | Lets the hub read and send your Gmail |
+| Hub password | You, when adding the connector | Page shown by the hub | Proves to the hub that Claude is acting for you (only needed for claude.ai) |
+
+The hub can run in two modes:
+
+- **stdio (local):** Claude Desktop or Claude Code starts the hub on your computer and talks to it
+  through stdin/stdout. No internet setup, no password. Best for first tests.
+- **HTTP (remote):** the hub runs as a web server at `/mcp`. claude.ai (web and phone) reaches it over
+  HTTPS and signs in with OAuth. This is what "custom connector" means in claude.ai settings.
+
+## Project layout
+
+```
+src/main/java/dev/onehub/
+├── OneHubApplication.java        Starts the app (or runs `link-gmail`)
+├── HubProperties.java            Settings (password, public URL, read-only)
+├── connectors/
+│   ├── Connector.java            What every app module implements
+│   ├── HubTools.java             hub_status tool: which apps are ready
+│   └── gmail/
+│       ├── GmailAuth.java        Google sign-in and token storage
+│       ├── GmailConnector.java   Gmail's status for hub_status
+│       ├── GmailReadTools.java   search, read message/thread, labels, profile
+│       ├── GmailWriteTools.java  change labels, draft, send
+│       └── MailText.java         Email body parsing and building
+└── security/                     Only used in HTTP mode
+    ├── OAuthController.java      OAuth endpoints Claude calls
+    ├── OwnerOAuthService.java    Codes, tokens, PKCE, password check
+    ├── BearerAuthFilter.java     Blocks /mcp without a valid token
+    └── ConsentPage.java          The "type your hub password" page
+```
+
+## Gmail tools
+
+| Tool | What it does |
+| --- | --- |
+| `hub_status` | Shows which apps are linked |
+| `gmail_get_profile` | Linked address and totals |
+| `gmail_search_messages` | Gmail search syntax, e.g. `is:unread newer_than:2d` |
+| `gmail_read_message` / `gmail_read_thread` | Full text of a message or conversation |
+| `gmail_list_labels` | Labels and their ids |
+| `gmail_modify_labels` | Archive, mark read, star, label |
+| `gmail_create_draft` | Save a draft (can reply inside a thread) |
+| `gmail_send_message` | Send now. Marked destructive, so Claude asks you first |
+
+Want read-only while you test? Set `ONEHUB_GMAIL_READ_ONLY=true`. The write tools disappear and
+Google is asked for read-only access.
+
+---
+
+## Step 1. Create your Google OAuth client (once, about 10 minutes)
+
+1. Go to <https://console.cloud.google.com/> and create a project, e.g. "One Hub".
+2. **APIs & Services → Library**, search **Gmail API**, click **Enable**.
+3. Open **Google Auth Platform** (also listed as APIs & Services → OAuth consent screen).
+   - Branding: app name "One Hub", your email as support and developer contact.
+   - Audience: **External**, keep it in **Testing**, and add your own Gmail under **Test users**.
+4. **Clients → Create client → Application type: Desktop app**. Create it and **Download JSON**.
+5. Save the file as `~/.one-hub/google-credentials.json`
+   (Windows: `C:\Users\<you>\.one-hub\google-credentials.json`).
+
+> While the Google app is in Testing, Google ends the sign-in after 7 days. Run `link-gmail` again
+> when tools start reporting an expired or revoked token.
+
+## Step 2. Build and link Gmail
+
+You need **Java 21+** and **Maven** (IntelliJ IDEA includes both).
+
+```bash
+cd one-hub-java
+mvn package
+java -jar target/one-hub.jar link-gmail
+```
+
+Your browser opens Google sign-in. Choose your account. Google warns that the app isn't verified,
+because it's your own test app: click **Continue**. The terminal prints `Linked you@gmail.com`.
+
+## Step 3a. Test in Claude Desktop (easiest)
+
+Claude Desktop → **Settings → Developer → Edit Config**, then add:
+
+```json
+{
+  "mcpServers": {
+    "one-hub": {
+      "command": "java",
+      "args": ["-jar", "/FULL/PATH/TO/one-hub-java/target/one-hub.jar", "--spring.profiles.active=stdio"]
+    }
+  }
+}
+```
+
+On Windows use a path like `"C:\\Users\\you\\one-hub-java\\target\\one-hub.jar"`. Restart Claude
+Desktop and ask: *"Use one-hub to show my 5 latest unread emails."*
+Logs go to `~/.one-hub/one-hub.log`.
+
+Claude Code: `claude mcp add one-hub -- java -jar /FULL/PATH/target/one-hub.jar --spring.profiles.active=stdio`
+
+## Step 3b. Test as a claude.ai custom connector (web and phone)
+
+claude.ai needs a public HTTPS address, so put a tunnel in front of the hub.
+
+1. Start a tunnel to port 8787 and copy its https address, for example:
+   `cloudflared tunnel --url http://localhost:8787` → `https://something.trycloudflare.com`
+2. Start the hub with that address and a password only you know (12+ characters):
+
+   ```bash
+   ONEHUB_PUBLIC_URL=https://something.trycloudflare.com ONEHUB_PASSWORD='pick-a-long-password' \
+     java -jar target/one-hub.jar
+   ```
+
+   PowerShell: `$env:ONEHUB_PUBLIC_URL="https://..."; $env:ONEHUB_PASSWORD="..."; java -jar target/one-hub.jar`
+3. claude.ai → **Settings → Connectors → Add custom connector**. Name "One Hub", URL
+   `https://something.trycloudflare.com/mcp`. Leave the advanced OAuth fields empty.
+4. Click **Connect**. The "Connect to One Hub" page opens. Type your hub password and approve.
+
+What happens behind the scenes when you click Connect:
+
+```
+Claude ── POST /mcp ───────────────▶ hub: 401 + "my sign-in info is at /.well-known/..."
+Claude ── GET /.well-known/... ────▶ hub: "register at /register, sign in at /authorize"
+Claude ── POST /register ──────────▶ hub: gives Claude a client id
+You    ── /authorize page ─────────▶ type hub password → hub sends a one-time code to Claude
+Claude ── POST /token (code+PKCE) ─▶ hub: access token (1 hour) + refresh token (30 days)
+Claude ── POST /mcp + token ───────▶ hub runs your tools
+```
+
+Quick tunnel addresses change on every run, and then you'd re-add the connector. For a fixed
+address use a named Cloudflare tunnel, an ngrok static domain, or deploy to a server.
+
+## Adding the next app
+
+1. Create a package `dev.onehub.connectors.<app>`.
+2. Add a `@Component` that implements `Connector` (so `hub_status` can report it).
+3. Add a `@Component` with `@McpTool` methods named `<app>_<action>`.
+4. Rebuild. Spring finds the new tools on its own.
+
+All apps share one server, one sign-in and the `~/.one-hub` folder, so Claude can, for example,
+read a ticket email with `gmail_read_message` and pass the PNR straight to a railway tool.
+
+## Secrets and disconnecting
+
+Everything secret lives in `~/.one-hub/` (change it with `ONEHUB_HOME`):
+`google-credentials.json`, `gmail-tokens/`, `oauth-store.json`. Never commit or share them.
+To disconnect, delete `gmail-tokens/` and remove "One Hub" at <https://myaccount.google.com/permissions>.
+
+## Tests
+
+`mvn test` runs unit tests for email building (including a check that a subject line can't sneak
+in extra recipients).
