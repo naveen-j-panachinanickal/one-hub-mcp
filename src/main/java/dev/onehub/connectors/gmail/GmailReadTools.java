@@ -116,8 +116,8 @@ public class GmailReadTools {
     }
 
     @McpTool(name = "gmail_get_attachment", title = "Read attachment",
-            description = "Open one attachment of a message so you can read it: text files (txt, csv, json, html...) "
-                    + "come back as text, images (png, jpeg, gif, webp) as a picture you can see. Other types are "
+            description = "Open one attachment of a message so you can read it: PDFs and text files (txt, csv, json, "
+                    + "html...) come back as text, images (png, jpeg, gif, webp) as a picture you can see. Other types are "
                     + "described but not opened. Name the attachment by the file name or part id that "
                     + "gmail_read_message lists.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))

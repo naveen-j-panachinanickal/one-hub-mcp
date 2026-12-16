@@ -65,4 +65,29 @@ class AttachmentsTest {
         assertEquals("hello", new String(f.value().data(), StandardCharsets.UTF_8));
         assertEquals("text/plain", f.value().mimeType());
     }
+
+    @Test
+    void readsTextOutOfPdfs() throws Exception {
+        byte[] pdf;
+        try (var doc = new org.apache.pdfbox.pdmodel.PDDocument(); var out = new java.io.ByteArrayOutputStream()) {
+            var page = new org.apache.pdfbox.pdmodel.PDPage();
+            doc.addPage(page);
+            try (var cs = new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, page)) {
+                cs.beginText();
+                cs.setFont(new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                        org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA), 12);
+                cs.newLineAtOffset(50, 700);
+                cs.showText("Total due: 42 INR");
+                cs.endText();
+            }
+            doc.save(out);
+            pdf = out.toByteArray();
+        }
+        var content = AttachmentReader.read(new AttachmentReader.File("bill.pdf", "application/pdf", pdf));
+        var text = assertInstanceOf(AttachmentReader.Text.class, content);
+        assertTrue(text.text().contains("Total due: 42 INR"), text.text());
+        assertTrue(text.text().startsWith("[PDF, 1 page(s)]"));
+        assertInstanceOf(AttachmentReader.Unreadable.class, AttachmentReader.read(
+                new AttachmentReader.File("bad.pdf", "application/pdf", "not a pdf".getBytes(StandardCharsets.UTF_8))));
+    }
 }
