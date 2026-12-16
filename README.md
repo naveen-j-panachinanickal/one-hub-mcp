@@ -1,5 +1,7 @@
 # One Hub (Java)
 
+> Product overview, status and roadmap: [docs/PRODUCT.md](docs/PRODUCT.md)
+
 One Hub is your own **custom connector for Claude**. It is one server that holds many apps.
 Gmail is the first app. Later apps (Calendar, a railway app, anything with an API) plug into the
 same server, so Claude sees a single connector and can use the apps together.
