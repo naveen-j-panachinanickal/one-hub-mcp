@@ -2,12 +2,9 @@ package dev.onehub.connectors.gmail;
 
 import com.google.api.services.gmail.model.Draft;
 import com.google.api.services.gmail.model.Message;
-import com.google.api.services.gmail.model.ModifyMessageRequest;
-import dev.onehub.connectors.gmail.GmailAccounts.Account;
 import dev.onehub.connectors.gmail.GmailAccounts.Located;
+import dev.onehub.connectors.gmail.GmailService.Draftable;
 import java.util.List;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -22,10 +19,10 @@ public class GmailWriteTools {
             + "Required when several accounts are linked, unless replying (then the reply comes from the account "
             + "that received the message).";
 
-    private final GmailAccounts accounts;
+    private final GmailService gmail;
 
-    public GmailWriteTools(GmailAccounts accounts) {
-        this.accounts = accounts;
+    public GmailWriteTools(GmailService gmail) {
+        this.gmail = gmail;
     }
 
     @McpTool(name = "gmail_modify_labels", title = "Change labels",
@@ -40,11 +37,8 @@ public class GmailWriteTools {
             @McpToolParam(description = GmailReadTools.ACCOUNT_HELP + " Found automatically if left out.",
                     required = false) String account) {
         try {
-            ModifyMessageRequest req = new ModifyMessageRequest()
-                    .setAddLabelIds(addLabelIds == null ? List.of() : addLabelIds)
-                    .setRemoveLabelIds(removeLabelIds == null ? List.of() : removeLabelIds);
-            Located<Message> m = accounts.locate(account, g -> g.users().messages().modify("me", messageId, req).execute());
-            return "Updated %s in %s. Labels now: %s".formatted(messageId, m.account().label(),
+            Located<Message> m = gmail.modifyLabels(messageId, addLabelIds, removeLabelIds, account);
+            return "Updated message %s in %s. Labels now: %s".formatted(m.value().getId(), m.account().label(),
                     String.join(", ", m.value().getLabelIds()));
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
@@ -64,11 +58,10 @@ public class GmailWriteTools {
                     required = false) String replyToMessageId,
             @McpToolParam(description = FROM_HELP, required = false) String account) {
         try {
-            Composed c = compose(to, subject, body, cc, bcc, replyToMessageId, account);
-            Draft d = accounts.gmail(c.from()).users().drafts()
-                    .create("me", new Draft().setMessage(c.message())).execute();
+            Located<Draft> d = gmail.createDraft(
+                    new Draftable(to, subject, body, cc, bcc, replyToMessageId, account));
             return "Draft saved in %s (draft id: %s, message id: %s). It has not been sent."
-                    .formatted(c.from().label(), d.getId(), d.getMessage().getId());
+                    .formatted(d.account().label(), d.value().getId(), d.value().getMessage().getId());
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
@@ -88,33 +81,11 @@ public class GmailWriteTools {
                     required = false) String replyToMessageId,
             @McpToolParam(description = FROM_HELP, required = false) String account) {
         try {
-            Composed c = compose(to, subject, body, cc, bcc, replyToMessageId, account);
-            Message sent = accounts.gmail(c.from()).users().messages().send("me", c.message()).execute();
-            return "Sent from %s. Message id: %s, thread: %s.".formatted(c.from().label(), sent.getId(), sent.getThreadId());
+            Located<Message> sent = gmail.send(new Draftable(to, subject, body, cc, bcc, replyToMessageId, account));
+            return "Sent from %s. Message id: %s, thread: %s."
+                    .formatted(sent.account().label(), sent.value().getId(), sent.value().getThreadId());
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
-    }
-
-    private record Composed(Account from, Message message) {}
-
-    private Composed compose(List<String> to, String subject, String body, List<String> cc, List<String> bcc,
-                             String replyToMessageId, String account) throws Exception {
-        if (to == null || to.isEmpty()) throw new IllegalArgumentException("At least one recipient is required.");
-        Account from;
-        String threadId = null, inReplyTo = null, references = null;
-        if (replyToMessageId != null && !replyToMessageId.isBlank()) {
-            Located<Message> orig = accounts.locate(account, g -> g.users().messages().get("me", replyToMessageId)
-                    .setFormat("metadata").setMetadataHeaders(List.of("Message-ID", "References")).execute());
-            from = orig.account();
-            threadId = orig.value().getThreadId();
-            inReplyTo = MailText.header(orig.value(), "Message-ID");
-            references = Stream.of(MailText.header(orig.value(), "References"), inReplyTo)
-                    .filter(s -> s != null && !s.isBlank()).collect(Collectors.joining(" "));
-        } else {
-            from = accounts.one(account);
-        }
-        String raw = MailText.buildRaw(new MailText.Outgoing(to, cc, bcc, subject, body, inReplyTo, references));
-        return new Composed(from, new Message().setRaw(raw).setThreadId(threadId));
     }
 }

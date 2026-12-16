@@ -1,0 +1,133 @@
+package dev.onehub.connectors.gmail;
+
+import com.google.api.services.gmail.Gmail;
+import com.google.api.services.gmail.model.Draft;
+import com.google.api.services.gmail.model.Label;
+import com.google.api.services.gmail.model.ListMessagesResponse;
+import com.google.api.services.gmail.model.Message;
+import com.google.api.services.gmail.model.ModifyMessageRequest;
+import com.google.api.services.gmail.model.Profile;
+import com.google.api.services.gmail.model.Thread;
+import dev.onehub.connectors.gmail.GmailAccounts.Account;
+import dev.onehub.connectors.gmail.GmailAccounts.Located;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.springframework.stereotype.Service;
+
+/**
+ * Everything the Gmail tools do, as plain Java. The {@code @McpTool} classes only
+ * translate between Claude's parameters and this service, then format the answer.
+ * Keeping the logic here means it can be tested and reused (e.g. by future
+ * cross-app tools) without going through MCP.
+ */
+@Service
+public class GmailService {
+
+    static final List<String> SUMMARY_HEADERS = List.of("From", "To", "Subject", "Date");
+
+    private final GmailAccounts accounts;
+
+    public GmailService(GmailAccounts accounts) {
+        this.accounts = accounts;
+    }
+
+    /** One page of search results from one account. */
+    public record SearchPage(Account account, List<Message> messages, String nextPageToken) {}
+
+    /** Outgoing email as Claude describes it, before an account is chosen. */
+    public record Draftable(List<String> to, String subject, String body, List<String> cc, List<String> bcc,
+                            String replyToMessageId, String account) {}
+
+    public List<Account> accounts() {
+        return accounts.all();
+    }
+
+    public List<Located<Profile>> profiles(String account) throws Exception {
+        List<Located<Profile>> out = new ArrayList<>();
+        for (Account a : accounts.many(account)) {
+            out.add(new Located<>(a, accounts.gmail(a).users().getProfile("me").execute()));
+        }
+        return out;
+    }
+
+    /** Searches one account, or every account when none is named. */
+    public List<SearchPage> search(String query, long maxPerAccount, String account, String pageToken) throws Exception {
+        List<Account> targets = accounts.many(account);
+        List<SearchPage> pages = new ArrayList<>();
+        for (Account a : targets) {
+            Gmail g = accounts.gmail(a);
+            ListMessagesResponse list = g.users().messages().list("me")
+                    .setQ(query).setMaxResults(maxPerAccount)
+                    .setPageToken(targets.size() == 1 ? pageToken : null).execute();
+            List<Message> found = new ArrayList<>();
+            if (list.getMessages() != null) {
+                for (Message ref : list.getMessages()) {
+                    found.add(g.users().messages().get("me", ref.getId())
+                            .setFormat("metadata").setMetadataHeaders(SUMMARY_HEADERS).execute());
+                }
+            }
+            pages.add(new SearchPage(a, found, list.getNextPageToken()));
+        }
+        return pages;
+    }
+
+    public Located<Message> message(String messageId, String account) throws Exception {
+        return accounts.locate(account, g -> g.users().messages().get("me", messageId).setFormat("full").execute());
+    }
+
+    public Located<Thread> thread(String threadId, String account) throws Exception {
+        return accounts.locate(account, g -> g.users().threads().get("me", threadId).setFormat("full").execute());
+    }
+
+    public List<Located<List<Label>>> labels(String account) throws Exception {
+        List<Located<List<Label>>> out = new ArrayList<>();
+        for (Account a : accounts.many(account)) {
+            List<Label> labels = accounts.gmail(a).users().labels().list("me").execute().getLabels();
+            out.add(new Located<>(a, labels == null ? List.of() : labels));
+        }
+        return out;
+    }
+
+    public Located<Message> modifyLabels(String messageId, List<String> add, List<String> remove, String account)
+            throws Exception {
+        ModifyMessageRequest req = new ModifyMessageRequest()
+                .setAddLabelIds(add == null ? List.of() : add)
+                .setRemoveLabelIds(remove == null ? List.of() : remove);
+        return accounts.locate(account, g -> g.users().messages().modify("me", messageId, req).execute());
+    }
+
+    public Located<Draft> createDraft(Draftable email) throws Exception {
+        Located<Message> c = compose(email);
+        Draft d = accounts.gmail(c.account()).users().drafts()
+                .create("me", new Draft().setMessage(c.value())).execute();
+        return new Located<>(c.account(), d);
+    }
+
+    public Located<Message> send(Draftable email) throws Exception {
+        Located<Message> c = compose(email);
+        return new Located<>(c.account(), accounts.gmail(c.account()).users().messages().send("me", c.value()).execute());
+    }
+
+    /** Picks the sending account (the replied-to message's account for replies) and builds the MIME message. */
+    private Located<Message> compose(Draftable e) throws Exception {
+        if (e.to() == null || e.to().isEmpty()) throw new IllegalArgumentException("At least one recipient is required.");
+        Account from;
+        String threadId = null, inReplyTo = null, references = null;
+        if (e.replyToMessageId() != null && !e.replyToMessageId().isBlank()) {
+            Located<Message> orig = accounts.locate(e.account(), g -> g.users().messages().get("me", e.replyToMessageId())
+                    .setFormat("metadata").setMetadataHeaders(List.of("Message-ID", "References")).execute());
+            from = orig.account();
+            threadId = orig.value().getThreadId();
+            inReplyTo = MailText.header(orig.value(), "Message-ID");
+            references = Stream.of(MailText.header(orig.value(), "References"), inReplyTo)
+                    .filter(s -> s != null && !s.isBlank()).collect(Collectors.joining(" "));
+        } else {
+            from = accounts.one(e.account());
+        }
+        String raw = MailText.buildRaw(new MailText.Outgoing(
+                e.to(), e.cc(), e.bcc(), e.subject(), e.body(), inReplyTo, references));
+        return new Located<>(from, new Message().setRaw(raw).setThreadId(threadId));
+    }
+}
