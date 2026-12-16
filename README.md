@@ -46,7 +46,7 @@ The hub can run in two modes:
 ```
 src/main/java/dev/onehub/
 ├── OneHubApplication.java        Starts the app (or runs `link-gmail`)
-├── HubProperties.java            Settings (password, owner name, public URL, read-only)
+├── HubProperties.java            Settings (owner email, public URL, read-only)
 ├── users/
 │   ├── HubUsers.java             Who may use the hub: the owner and the addresses they added
 │   ├── Callers.java              "Which user is calling this tool?"
