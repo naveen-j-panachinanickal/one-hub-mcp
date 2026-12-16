@@ -1,0 +1,8 @@
+target/
+.idea/
+*.iml
+.vscode/
+# Secrets live in ~/.one-hub, never in this folder
+google-credentials.json
+gmail-tokens/
+oauth-store.json
