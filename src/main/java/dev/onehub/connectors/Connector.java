@@ -13,5 +13,14 @@ public interface Connector {
     /** Whether the app is linked and usable for this hub user, with a human-readable detail. */
     Status status(String user);
 
+    /**
+     * This app's card on the hub's web dashboard, as HTML (escape anything that
+     * came from users or Google). Forms must post {@code csrf} back as a field
+     * named "csrf". Empty means the app has no card.
+     */
+    default String dashboardHtml(String user, String csrf) {
+        return "";
+    }
+
     record Status(boolean ready, String detail) {}
 }

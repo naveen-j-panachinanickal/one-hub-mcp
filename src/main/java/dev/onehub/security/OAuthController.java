@@ -38,9 +38,10 @@ public class OAuthController {
         return base + "/mcp";
     }
 
+    /** The bare address opens the dashboard. */
     @GetMapping("/")
-    public String home() {
-        return "One Hub is running. Add " + mcpUrl() + " as a custom connector in Claude.";
+    public ResponseEntity<Void> home() {
+        return ResponseEntity.status(HttpStatus.FOUND).location(URI.create("/dashboard")).build();
     }
 
     // ---- discovery ----
