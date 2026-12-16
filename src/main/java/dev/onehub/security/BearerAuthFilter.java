@@ -22,7 +22,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class BearerAuthFilter {
 
     @Bean
-    FilterRegistrationBean<OncePerRequestFilter> mcpAuthFilter(OwnerOAuthService oauth, HubProperties props) {
+    FilterRegistrationBean<OncePerRequestFilter> mcpAuthFilter(HubOAuthService oauth, HubProperties props) {
         String metadata = props.publicUrl().replaceAll("/+$", "") + "/.well-known/oauth-protected-resource/mcp";
         OncePerRequestFilter filter = new OncePerRequestFilter() {
             @Override

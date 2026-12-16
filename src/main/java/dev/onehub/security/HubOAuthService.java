@@ -29,7 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Service
 @Profile("!stdio")
-public class OwnerOAuthService {
+public class HubOAuthService {
 
     static final long ACCESS_TTL_S = 3600;
     static final long REFRESH_TTL_S = 30L * 24 * 3600;
@@ -61,7 +61,7 @@ public class OwnerOAuthService {
     private int failedLogins;
     private long lockedUntil;
 
-    public OwnerOAuthService(HubProperties props, JsonMapper json) throws Exception {
+    public HubOAuthService(HubProperties props, JsonMapper json) throws Exception {
         String pw = props.password() == null ? "" : props.password();
         if (pw.length() < 12) {
             throw new IllegalStateException(

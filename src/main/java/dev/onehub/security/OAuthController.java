@@ -1,10 +1,10 @@
 package dev.onehub.security;
 
 import dev.onehub.HubProperties;
-import dev.onehub.security.OwnerOAuthService.AuthRequest;
-import dev.onehub.security.OwnerOAuthService.Client;
-import dev.onehub.security.OwnerOAuthService.OAuthException;
-import dev.onehub.security.OwnerOAuthService.Tokens;
+import dev.onehub.security.HubOAuthService.AuthRequest;
+import dev.onehub.security.HubOAuthService.Client;
+import dev.onehub.security.HubOAuthService.OAuthException;
+import dev.onehub.security.HubOAuthService.Tokens;
 import java.net.URI;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -26,10 +26,10 @@ import org.springframework.web.util.UriComponentsBuilder;
 @Profile("!stdio")
 public class OAuthController {
 
-    private final OwnerOAuthService oauth;
+    private final HubOAuthService oauth;
     private final String base; // e.g. https://abc.trycloudflare.com
 
-    public OAuthController(OwnerOAuthService oauth, HubProperties props) {
+    public OAuthController(HubOAuthService oauth, HubProperties props) {
         this.oauth = oauth;
         this.base = props.publicUrl().replaceAll("/+$", "");
     }
@@ -97,7 +97,7 @@ public class OAuthController {
         if (client == null) return page(HttpStatus.BAD_REQUEST, "Unknown client. Remove and re-add the connector in Claude.");
         String redirect = p.get("redirect_uri");
         if (redirect == null && client.redirectUris().size() == 1) redirect = client.redirectUris().get(0);
-        if (redirect == null || !OwnerOAuthService.redirectAllowed(client, redirect)) {
+        if (redirect == null || !HubOAuthService.redirectAllowed(client, redirect)) {
             return page(HttpStatus.BAD_REQUEST, "This redirect address is not registered for the client.");
         }
         // From here on, errors go back to the client as a redirect.
