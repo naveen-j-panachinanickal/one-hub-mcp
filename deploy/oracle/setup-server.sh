@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One Hub: set up a fresh Ubuntu server (Oracle Cloud Always Free, ARM or AMD).
 # Run on the server as the default "ubuntu" user, from the folder holding one-hub.jar:
-#   sudo ONEHUB_PASSWORD='...' ONEHUB_HOST='1-2-3-4.sslip.io' bash setup-server.sh
+#   sudo ONEHUB_OWNER_EMAIL='you@gmail.com' ONEHUB_HOST='1-2-3-4.sslip.io' bash setup-server.sh
 # What it does:
 #   1. Installs Java 21 and Caddy (Caddy gets a free HTTPS certificate automatically).
 #   2. Opens ports 80/443 in the server's own firewall (Oracle images block them by default).
@@ -9,9 +9,11 @@
 # Safe to run again: it only updates what changed.
 set -euo pipefail
 
-: "${ONEHUB_PASSWORD:?set ONEHUB_PASSWORD (12+ characters)}"
+: "${ONEHUB_OWNER_EMAIL:?set ONEHUB_OWNER_EMAIL to your main Gmail (you sign in with Google using it)}"
 : "${ONEHUB_HOST:?set ONEHUB_HOST, e.g. 1-2-3-4.sslip.io}"
-ONEHUB_ADMIN_USER="${ONEHUB_ADMIN_USER:-admin}"   # the owner's hub name
+# Kept from the password version so old data can be found; harmless if unset.
+OLD_ENV=$(cat /etc/one-hub.env 2>/dev/null || true)
+ONEHUB_ADMIN_USER=$(printf '%s\n' "$OLD_ENV" | sed -n 's/^ONEHUB_ADMIN_USER=//p')
 JAR_SRC="${JAR_SRC:-./one-hub.jar}"
 APP_DIR=/opt/one-hub
 DATA_DIR=/var/lib/one-hub          # ONEHUB_HOME: Google client, Gmail token, OAuth store
@@ -56,8 +58,8 @@ if [ -d ./gmail-tokens ]; then rm -rf "$DATA_DIR/gmail-tokens"; cp -r ./gmail-to
 umask 077
 cat > /etc/one-hub.env <<ENV
 ONEHUB_HOME=$DATA_DIR
-ONEHUB_PASSWORD=$ONEHUB_PASSWORD
-ONEHUB_ADMIN_USER=$ONEHUB_ADMIN_USER
+ONEHUB_OWNER_EMAIL=$ONEHUB_OWNER_EMAIL
+ONEHUB_ADMIN_USER=${ONEHUB_ADMIN_USER:-admin}
 ONEHUB_PUBLIC_URL=https://$ONEHUB_HOST
 ENV
 umask 022

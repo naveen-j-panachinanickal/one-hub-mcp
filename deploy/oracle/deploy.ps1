@@ -1,15 +1,14 @@
 # One Hub: build on this PC and deploy to the Oracle Cloud server.
 # Usage (PowerShell, from the repo folder):
 #   .\deploy\oracle\deploy.ps1 -Ip 1.2.3.4 -Key C:\Users\you\.ssh\oracle-one-hub.key
-# First run asks for the hub password (the one you type when connecting claude.ai).
-# (or reads it from %USERPROFILE%\.one-hub\hub-password.txt if that file exists).
+# First run needs -OwnerEmail (your main Gmail: you sign in to the hub with Google using it).
 # Later runs reuse it from the server, so re-run this after every code change
 # or with -SecretsOnly after re-linking Gmail (java -jar target\one-hub.jar link-gmail).
 param(
   [Parameter(Mandatory)] [string] $Ip,
   [Parameter(Mandatory)] [string] $Key,
   [string] $HostName = "",          # default: <ip with dashes>.sslip.io (free, no domain needed)
-  [string] $AdminUser = "",         # the owner's hub name; default: keep the server's, else "admin"
+  [string] $OwnerEmail = "",        # your main Gmail; default: keep the server's
   [switch] $SecretsOnly
 )
 $ErrorActionPreference = "Stop"
@@ -48,17 +47,9 @@ $sh = (Get-Content "$PSScriptRoot\setup-server.sh" -Raw) -replace "`r`n", "`n"
 # Windows PowerShell treats any stderr from ssh/apt as a fatal error under "Stop".
 $ErrorActionPreference = "Continue"
 
-# Reuse the password already on the server, else ask once.
-$pw = ssh @sshOpts $target "sudo sed -n 's/^ONEHUB_PASSWORD=//p' /etc/one-hub.env 2>/dev/null"
-$pwFile = Join-Path $secrets "hub-password.txt"
-if (-not $pw -and (Test-Path $pwFile)) { $pw = (Get-Content $pwFile -Raw).Trim() }
-if (-not $pw) {
-  $sec = Read-Host "Choose a hub password (12+ characters)" -AsSecureString
-  $pw = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
-}
-if ($pw.Length -lt 12) { throw "Password must be 12+ characters" }
-if (-not $AdminUser) { $AdminUser = ssh @sshOpts $target "sudo sed -n 's/^ONEHUB_ADMIN_USER=//p' /etc/one-hub.env 2>/dev/null" }
-if (-not $AdminUser) { $AdminUser = "admin" }
+# Reuse the owner's address already on the server, unless a new one is given.
+if (-not $OwnerEmail) { $OwnerEmail = ssh @sshOpts $target "sudo sed -n 's/^ONEHUB_OWNER_EMAIL=//p' /etc/one-hub.env 2>/dev/null" }
+if (-not $OwnerEmail) { throw "Give -OwnerEmail you@gmail.com (your main Gmail) on the first deploy" }
 
 Write-Host "== Uploading to $Ip"
 ssh @sshOpts $target "rm -rf ~/one-hub-deploy && mkdir -p ~/one-hub-deploy"
@@ -66,9 +57,9 @@ scp @sshOpts -r "$stage\*" "${target}:~/one-hub-deploy/"
 Remove-Item -Recurse -Force $stage
 
 Write-Host "== Running setup on the server"
-$pwQuoted = "'" + ($pw -replace "'", "'\''") + "'"
-ssh @sshOpts $target "cd ~/one-hub-deploy && sudo ONEHUB_PASSWORD=$pwQuoted ONEHUB_HOST=$HostName ONEHUB_ADMIN_USER=$AdminUser bash setup-server.sh; rc=`$?; rm -rf ~/one-hub-deploy; exit `$rc"
+$ownerQuoted = "'" + ($OwnerEmail -replace "'", "") + "'"
+ssh @sshOpts $target "cd ~/one-hub-deploy && sudo ONEHUB_OWNER_EMAIL=$ownerQuoted ONEHUB_HOST=$HostName bash setup-server.sh; rc=`$?; rm -rf ~/one-hub-deploy; exit `$rc"
 if ($LASTEXITCODE -ne 0) { throw "Server setup failed (exit $LASTEXITCODE)" }
 Write-Host ""
 Write-Host "claude.ai connector URL: https://$HostName/mcp"
-Write-Host "Dashboard: https://$HostName/dashboard  (owner name: $AdminUser)"
+Write-Host "Dashboard: https://$HostName/dashboard  (sign in with Google as $OwnerEmail)"
