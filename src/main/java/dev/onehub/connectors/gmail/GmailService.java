@@ -1,6 +1,5 @@
 package dev.onehub.connectors.gmail;
 
-import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 import com.google.api.client.http.ByteArrayContent;
 import com.google.api.services.gmail.Gmail;
 import com.google.api.services.gmail.model.Draft;
@@ -19,6 +18,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.stereotype.Service;
 
 /**
@@ -48,19 +48,19 @@ public class GmailService {
 
     /** An attachment already in a linked mailbox, to attach again (from any linked account). */
     public record EmailAttachment(
-            @JsonPropertyDescription("Id of the message that has the file") String messageId,
-            @JsonPropertyDescription("The file's name (e.g. invoice.pdf) or part id, as gmail_read_message lists it")
+            @McpToolParam(description = "Id of the message that has the file", required = true) String messageId,
+            @McpToolParam(description = "The file's name (e.g. invoice.pdf) or part id, as gmail_read_message lists it", required = true)
             String attachment,
-            @JsonPropertyDescription("Account holding that message (name or email). Found automatically if left out")
+            @McpToolParam(description = "Account holding that message (name or email). Found automatically if left out", required = false)
             String account) {}
 
     /** A new file made by Claude: give text for text files, or base64 for anything else. */
     public record NewFile(
-            @JsonPropertyDescription("File name with extension, e.g. summary.csv") String filename,
-            @JsonPropertyDescription("Plain text content (for txt, csv, md, html, json...). Use this or base64")
+            @McpToolParam(description = "File name with extension, e.g. summary.csv", required = true) String filename,
+            @McpToolParam(description = "Plain text content (for txt, csv, md, html, json...). Use this or base64", required = false)
             String text,
-            @JsonPropertyDescription("Base64-encoded content for binary files. Use this or text") String base64,
-            @JsonPropertyDescription("MIME type, e.g. text/csv. Guessed from the file name if left out")
+            @McpToolParam(description = "Base64-encoded content for binary files. Use this or text", required = false) String base64,
+            @McpToolParam(description = "MIME type, e.g. text/csv. Guessed from the file name if left out", required = false)
             String mimeType) {}
 
     /** Gmail's limit for a whole email. */
