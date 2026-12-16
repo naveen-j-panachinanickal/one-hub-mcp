@@ -64,7 +64,7 @@ final class FakeGmail {
     static GmailAccounts accounts(Map<Account, FakeGmail> fakes) {
         Map<String, Gmail> clients = new LinkedHashMap<>();
         fakes.forEach((a, f) -> clients.put(a.name(), f.client()));
-        return new GmailAccounts((GmailAuth) null, null) {
+        return new GmailAccounts(List.of(), null) {
             @Override
             public List<Account> all() {
                 return List.copyOf(fakes.keySet());

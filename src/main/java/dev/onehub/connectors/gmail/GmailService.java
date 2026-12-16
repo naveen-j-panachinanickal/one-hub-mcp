@@ -19,15 +19,14 @@ import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.ai.mcp.annotation.McpToolParam;
-import org.springframework.stereotype.Service;
 
 /**
  * Everything the Gmail tools do, as plain Java. The {@code @McpTool} classes only
  * translate between Claude's parameters and this service, then format the answer.
  * Keeping the logic here means it can be tested and reused (e.g. by future
- * cross-app tools) without going through MCP.
+ * cross-app tools) without going through MCP. There is one per hub user, made
+ * by {@link GmailUsers}.
  */
-@Service
 public class GmailService {
 
     static final List<String> SUMMARY_HEADERS = List.of("From", "To", "Subject", "Date");
@@ -70,6 +69,10 @@ public class GmailService {
 
     public List<Account> accounts() {
         return accounts.all();
+    }
+
+    GmailAccounts accountsOfUser() {
+        return accounts;
     }
 
     public List<Located<Profile>> profiles(String account) throws Exception {

@@ -10,8 +10,8 @@ public interface Connector {
 
     String name();
 
-    /** Whether the app is linked and usable, with a human-readable detail. */
-    Status status();
+    /** Whether the app is linked and usable for this hub user, with a human-readable detail. */
+    Status status(String user);
 
     record Status(boolean ready, String detail) {}
 }

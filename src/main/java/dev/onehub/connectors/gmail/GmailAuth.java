@@ -28,16 +28,22 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
- * Google sign-in for the Gmail connector, for one or more Gmail accounts.
+ * Google sign-in for the Gmail connector: one folder of saved Gmail tokens, all
+ * issued by the same Google OAuth client (a refresh token only works with the
+ * client that issued it).
  *
- * <p>You create a "Desktop app" OAuth client in Google Cloud and save its JSON as
- * {@code ~/.one-hub/google-credentials.json}. Each {@code link-gmail <name>} opens
- * Google in your browser once and stores that account's refresh token under the
- * name you chose (e.g. "work", "personal") in {@code ~/.one-hub/gmail-tokens/}.
- * All accounts share the same Google client and the same token folder.
- *
- * <p>Accounts linked before multi-account support were saved under the name
- * "owner"; they keep working and show up as an account called "owner".
+ * <p>Two kinds are used:
+ * <ul>
+ *   <li><b>Desktop</b> ({@link #desktop}): the "Desktop app" client in
+ *       {@code ~/.one-hub/google-credentials.json} and tokens in
+ *       {@code ~/.one-hub/gmail-tokens/}. {@code link-gmail <name>} fills it from a
+ *       PC, opening Google in the local browser. This is the owner's original store.</li>
+ *   <li><b>Web</b>: the "Web application" client in
+ *       {@code ~/.one-hub/google-web-credentials.json}, with one token folder per hub
+ *       user ({@code users/<name>/gmail-tokens/}). Filled from the hub's own web
+ *       pages, so friends can link Gmail without running anything.</li>
+ * </ul>
+ * Each token is saved under the name you chose (e.g. "work", "personal").
  */
 public class GmailAuth {
 
@@ -46,19 +52,28 @@ public class GmailAuth {
     static final String LEGACY_NAME = "owner";
     private static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9_-]{0,31}");
 
-    private final Path home;
+    private final Path tokenDir;
+    private final Path credentialsFile;
     private final boolean readOnly;
     private final Map<String, Gmail> clients = new ConcurrentHashMap<>();
     private volatile NetHttpTransport transport;
     private volatile GoogleAuthorizationCodeFlow flow;
 
-    public GmailAuth(Path home, boolean readOnly) {
-        this.home = home;
+    public GmailAuth(Path tokenDir, Path credentialsFile, boolean readOnly) {
+        this.tokenDir = tokenDir;
+        this.credentialsFile = credentialsFile;
         this.readOnly = readOnly;
     }
 
+    /** The owner's original store, filled by {@code link-gmail} on a PC. */
+    public static GmailAuth desktop(Path home, boolean readOnly) {
+        String env = System.getenv("GOOGLE_CREDENTIALS_PATH");
+        Path credentials = env != null && !env.isBlank() ? Path.of(env) : home.resolve("google-credentials.json");
+        return new GmailAuth(home.resolve("gmail-tokens"), credentials, readOnly);
+    }
+
     public static GmailAuth fromEnvironment() {
-        return new GmailAuth(Hub.home(null), "true".equalsIgnoreCase(System.getenv("ONEHUB_GMAIL_READ_ONLY")));
+        return desktop(Hub.home(null), "true".equalsIgnoreCase(System.getenv("ONEHUB_GMAIL_READ_ONLY")));
     }
 
     /** gmail.modify = read, label, draft and send (but never permanently delete). */
@@ -71,12 +86,11 @@ public class GmailAuth {
     }
 
     public Path credentialsFile() {
-        String env = System.getenv("GOOGLE_CREDENTIALS_PATH");
-        return env != null && !env.isBlank() ? Path.of(env) : home.resolve("google-credentials.json");
+        return credentialsFile;
     }
 
     public Path tokenDir() {
-        return home.resolve("gmail-tokens");
+        return tokenDir;
     }
 
     public boolean hasCredentialsFile() {
@@ -100,7 +114,7 @@ public class GmailAuth {
             Path file = credentialsFile();
             if (!Files.exists(file)) {
                 throw new IllegalStateException("Google OAuth client file not found at " + file
-                        + ". Download the \"Desktop app\" client JSON from Google Cloud Console and save it there. See README step 1.");
+                        + ". Download the OAuth client JSON from Google Cloud Console and save it there. See the README.");
             }
             GoogleClientSecrets secrets;
             try (Reader r = Files.newBufferedReader(file)) {
@@ -121,7 +135,7 @@ public class GmailAuth {
 
     /** Names of all linked accounts, in a stable order. Empty if none or not set up. */
     public List<String> accountNames() {
-        if (!isLinked()) return List.of();
+        if (!isLinked() || !hasCredentialsFile()) return List.of();
         try {
             DataStore<StoredCredential> store = flow().getCredentialDataStore();
             List<String> names = new ArrayList<>(store.keySet());
@@ -153,10 +167,50 @@ public class GmailAuth {
         System.out.println("Linked accounts: " + String.join(", ", all));
     }
 
+    /**
+     * Web sign-in, step 1: the Google page to send the person to. Google comes back
+     * to {@code redirectUri} with a code and the same {@code state}.
+     */
+    public String authorizationUrl(String redirectUri, String state) throws IOException {
+        return flow().newAuthorizationUrl().setRedirectUri(redirectUri).setState(state)
+                .set("prompt", "select_account consent") // pick the account, and always get a refresh token
+                .build();
+    }
+
+    /** Web sign-in, step 2: trades Google's code for tokens, saves them under the name. Returns the email. */
+    public String linkWithCode(String rawName, String code, String redirectUri) throws IOException {
+        String name = normalizeName(rawName);
+        GoogleAuthorizationCodeFlow f = flow();
+        var tokens = f.newTokenRequest(code).setRedirectUri(redirectUri).execute();
+        clients.remove(name);
+        Credential credential = f.createAndStoreCredential(tokens, name);
+        Gmail gmail = build(credential);
+        String email = gmail.users().getProfile("me").execute().getEmailAddress();
+        clients.put(name, gmail);
+        return email;
+    }
+
+    /** Gives a linked account a new name, keeping its token. */
+    public void rename(String rawFrom, String rawTo) throws IOException {
+        String from = normalizeName(rawFrom), to = normalizeName(rawTo);
+        DataStore<StoredCredential> store = flow().getCredentialDataStore();
+        StoredCredential c = store.get(from);
+        if (c == null) throw new IllegalArgumentException("No Gmail account named \"" + from + "\".");
+        if (store.containsKey(to)) throw new IllegalArgumentException("There is already an account named \"" + to + "\".");
+        store.set(to, c);
+        store.delete(from);
+        clients.remove(from);
+    }
+
+    public boolean has(String name) {
+        return accountNames().contains(name);
+    }
+
     /** Removes an account's saved token. Run with: java -jar one-hub.jar unlink-gmail work */
     public boolean unlink(String rawName) throws IOException {
         String name = rawName.trim().toLowerCase(Locale.ROOT);
         clients.remove(name);
+        if (!hasCredentialsFile() || !isLinked()) return false;
         DataStore<StoredCredential> store = flow().getCredentialDataStore();
         if (!store.containsKey(name)) return false;
         store.delete(name);
@@ -174,7 +228,7 @@ public class GmailAuth {
                 Credential credential = flow().loadCredential(name);
                 if (credential == null) {
                     throw new IllegalStateException("No Gmail account named \"" + name + "\" is linked. Linked: "
-                            + String.join(", ", accountNames()) + ". Add one with `java -jar one-hub.jar link-gmail <name>`.");
+                            + String.join(", ", accountNames()) + ".");
                 }
                 c = build(credential);
                 clients.put(name, c);

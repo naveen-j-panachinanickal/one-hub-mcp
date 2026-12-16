@@ -9,6 +9,7 @@ import dev.onehub.connectors.gmail.GmailAccounts.Located;
 import dev.onehub.connectors.gmail.GmailService.SearchPage;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.ImageContent;
+import io.modelcontextprotocol.common.McpTransportContext;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -24,19 +25,24 @@ public class GmailReadTools {
     static final String ACCOUNT_HELP = "Which linked Gmail account: its name (e.g. work) or email address. "
             + "See gmail_list_accounts.";
 
-    private final GmailService gmail;
+    private final GmailUsers users;
 
-    public GmailReadTools(GmailService gmail) {
-        this.gmail = gmail;
+    public GmailReadTools(GmailUsers users) {
+        this.users = users;
+    }
+
+    /** The signed-in caller's Gmail: each hub user only ever sees their own accounts. */
+    private GmailService gmail(McpTransportContext ctx) {
+        return users.service(ctx);
     }
 
     @McpTool(name = "gmail_list_accounts", title = "List Gmail accounts",
             description = "List every Gmail account linked to this hub, with its name and email address. "
                     + "Use the name or email as the `account` parameter of other gmail_ tools.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
-    public String listAccounts() {
+    public String listAccounts(McpTransportContext ctx) {
         try {
-            List<Account> all = gmail.accounts();
+            List<Account> all = gmail(ctx).accounts();
             return "Linked Gmail accounts (" + all.size() + "):\n" + all.stream()
                     .map(a -> "- " + a.name() + ": " + (a.email() == null ? "(token not working, re-link it)" : a.email()))
                     .collect(Collectors.joining("\n"));
@@ -48,10 +54,10 @@ public class GmailReadTools {
     @McpTool(name = "gmail_get_profile", title = "Gmail profile",
             description = "Get an account's address and message/thread totals. Without `account`, shows every linked account.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
-    public String getProfile(@McpToolParam(description = ACCOUNT_HELP + " Default: all.", required = false) String account) {
+    public String getProfile(McpTransportContext ctx, @McpToolParam(description = ACCOUNT_HELP + " Default: all.", required = false) String account) {
         try {
             List<String> out = new ArrayList<>();
-            for (Located<Profile> p : gmail.profiles(account)) {
+            for (Located<Profile> p : gmail(ctx).profiles(account)) {
                 out.add("Account: %s\nEmail: %s\nMessages: %d\nThreads: %d".formatted(p.account().name(),
                         p.value().getEmailAddress(), p.value().getMessagesTotal(), p.value().getThreadsTotal()));
             }
@@ -67,7 +73,7 @@ public class GmailReadTools {
                     + "unless `account` is given. Each result says which account it came from; pass that "
                     + "account along when reading or replying.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
-    public String searchMessages(
+    public String searchMessages(McpTransportContext ctx,
             @McpToolParam(description = "Gmail search query. Default: in:inbox", required = false) String query,
             @McpToolParam(description = "Results per account, 1 to 50. Default 10", required = false) Integer maxResults,
             @McpToolParam(description = ACCOUNT_HELP + " Default: all accounts.", required = false) String account,
@@ -77,7 +83,7 @@ public class GmailReadTools {
         long max = maxResults == null ? 10 : Math.max(1, Math.min(50, maxResults));
         try {
             List<String> sections = new ArrayList<>();
-            for (SearchPage page : gmail.search(q, max, account, pageToken)) {
+            for (SearchPage page : gmail(ctx).search(q, max, account, pageToken)) {
                 sections.add(formatPage(page));
             }
             return "Search \"" + q + "\"\n\n" + String.join("\n\n", sections);
@@ -103,12 +109,12 @@ public class GmailReadTools {
                     + "(useful for tables, links and layout). "
                     + "Finds the right account by itself if `account` is left out.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
-    public String readMessage(
+    public String readMessage(McpTransportContext ctx,
             @McpToolParam(description = "Gmail message id") String messageId,
             @McpToolParam(description = ACCOUNT_HELP, required = false) String account,
             @McpToolParam(description = "Body format: text (default) or html", required = false) String format) {
         try {
-            Located<Message> m = gmail.message(messageId, account);
+            Located<Message> m = gmail(ctx).message(messageId, account);
             return "account: " + m.account().name() + "\n" + GmailFormat.full(m.value(), BodyFormat.parse(format));
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
@@ -121,12 +127,12 @@ public class GmailReadTools {
                     + "described but not opened. Name the attachment by the file name or part id that "
                     + "gmail_read_message lists.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
-    public CallToolResult getAttachment(
+    public CallToolResult getAttachment(McpTransportContext ctx,
             @McpToolParam(description = "Gmail message id") String messageId,
             @McpToolParam(description = "Attachment file name (e.g. invoice.pdf) or part id (e.g. 1)") String attachment,
             @McpToolParam(description = ACCOUNT_HELP, required = false) String account) {
         try {
-            Located<AttachmentReader.File> f = gmail.attachment(messageId, attachment, account);
+            Located<AttachmentReader.File> f = gmail(ctx).attachment(messageId, attachment, account);
             String head = "account: %s\nAttachment: %s (%s, %s)\n".formatted(f.account().name(), f.value().filename(),
                     f.value().mimeType(), Attachments.humanSize(f.value().data().length));
             return switch (AttachmentReader.read(f.value())) {
@@ -147,11 +153,11 @@ public class GmailReadTools {
             description = "Read every message in a thread (conversation), oldest first. "
                     + "Finds the right account by itself if `account` is left out.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
-    public String readThread(
+    public String readThread(McpTransportContext ctx,
             @McpToolParam(description = "Gmail thread id") String threadId,
             @McpToolParam(description = ACCOUNT_HELP, required = false) String account) {
         try {
-            Located<Thread> t = gmail.thread(threadId, account);
+            Located<Thread> t = gmail(ctx).thread(threadId, account);
             List<Message> msgs = t.value().getMessages() == null ? List.of() : t.value().getMessages();
             return "account: %s\nThread %s, %d message(s)\n\n".formatted(t.account().name(), threadId, msgs.size())
                     + msgs.stream().map(m -> GmailFormat.full(m, BodyFormat.TEXT)).collect(Collectors.joining("\n\n=====\n\n"));
@@ -164,10 +170,10 @@ public class GmailReadTools {
             description = "List Gmail labels with their ids (system labels like INBOX, UNREAD, STARRED and your own "
                     + "labels). Label ids differ between accounts.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
-    public String listLabels(@McpToolParam(description = ACCOUNT_HELP + " Default: all.", required = false) String account) {
+    public String listLabels(McpTransportContext ctx, @McpToolParam(description = ACCOUNT_HELP + " Default: all.", required = false) String account) {
         try {
             List<String> out = new ArrayList<>();
-            for (Located<List<Label>> l : gmail.labels(account)) {
+            for (Located<List<Label>> l : gmail(ctx).labels(account)) {
                 out.add("### " + l.account().label() + "\n" + (l.value().isEmpty() ? "No labels." : l.value().stream()
                         .map(x -> "%s  (id: %s, %s)".formatted(x.getName(), x.getId(), x.getType()))
                         .collect(Collectors.joining("\n"))));

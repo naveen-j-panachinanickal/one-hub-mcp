@@ -1,20 +1,17 @@
 package dev.onehub.connectors.gmail;
 
-import dev.onehub.HubProperties;
 import dev.onehub.connectors.Connector;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.stereotype.Component;
 
 @Component
 public class GmailConnector implements Connector {
 
-    private final GmailAuth auth;
+    private final GmailUsers users;
 
-    public GmailConnector(HubProperties props) {
-        this.auth = new GmailAuth(props.homePath(), props.gmail() != null && props.gmail().readOnly());
-    }
-
-    public GmailAuth auth() {
-        return auth;
+    public GmailConnector(GmailUsers users) {
+        this.users = users;
     }
 
     @Override
@@ -28,22 +25,22 @@ public class GmailConnector implements Connector {
     }
 
     @Override
-    public Status status() {
-        if (!auth.hasCredentialsFile()) return new Status(false, "Google OAuth client file missing");
-        java.util.List<String> names = auth.accountNames();
-        if (names.isEmpty()) return new Status(false, "no account linked (run link-gmail <name>)");
-        java.util.List<String> rows = new java.util.ArrayList<>();
+    public Status status(String user) {
+        GmailAccounts accounts = users.accounts(user);
+        List<String> names = accounts.names();
+        if (names.isEmpty()) return new Status(false, "no account linked (use gmail_link_account or the dashboard)");
+        List<String> rows = new ArrayList<>();
         boolean anyReady = false;
         for (String name : names) {
             try {
-                String email = auth.gmail(name).users().getProfile("me").execute().getEmailAddress();
+                String email = accounts.storeOf(name).gmail(name).users().getProfile("me").execute().getEmailAddress();
                 rows.add(name + " = " + email);
                 anyReady = true;
             } catch (Exception e) {
-                rows.add(name + " = not working (" + GmailErrors.message(e) + "; run link-gmail " + name + " again)");
+                rows.add(name + " = not working (" + GmailErrors.message(e) + "; link it again)");
             }
         }
         return new Status(anyReady, names.size() + " account(s) linked: " + String.join("; ", rows)
-                + (auth.readOnly() ? " (read-only)" : ""));
+                + (users.readOnly() ? " (read-only)" : ""));
     }
 }

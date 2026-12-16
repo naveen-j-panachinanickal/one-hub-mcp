@@ -6,6 +6,7 @@ import dev.onehub.connectors.gmail.GmailAccounts.Located;
 import dev.onehub.connectors.gmail.GmailService.Draftable;
 import dev.onehub.connectors.gmail.GmailService.EmailAttachment;
 import dev.onehub.connectors.gmail.GmailService.NewFile;
+import io.modelcontextprotocol.common.McpTransportContext;
 import java.util.List;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
@@ -33,10 +34,15 @@ public class GmailWriteTools {
     private static final String FILES_HELP = "New files to attach that you create, each with filename and either "
             + "text (for txt/csv/md/html...) or base64 (binary). The whole email must stay under 25 MB.";
 
-    private final GmailService gmail;
+    private final GmailUsers users;
 
-    public GmailWriteTools(GmailService gmail) {
-        this.gmail = gmail;
+    public GmailWriteTools(GmailUsers users) {
+        this.users = users;
+    }
+
+    /** The signed-in caller's Gmail: each hub user only ever sees their own accounts. */
+    private GmailService gmail(McpTransportContext ctx) {
+        return users.service(ctx);
     }
 
     @McpTool(name = "gmail_modify_labels", title = "Change labels",
@@ -44,14 +50,14 @@ public class GmailWriteTools {
                     + "Star = add STARRED. Use label ids from gmail_list_labels for the same account.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false,
                     idempotentHint = true, openWorldHint = false))
-    public String modifyLabels(
+    public String modifyLabels(McpTransportContext ctx,
             @McpToolParam(description = "Gmail message id") String messageId,
             @McpToolParam(description = "Label ids to add", required = false) List<String> addLabelIds,
             @McpToolParam(description = "Label ids to remove", required = false) List<String> removeLabelIds,
             @McpToolParam(description = GmailReadTools.ACCOUNT_HELP + " Found automatically if left out.",
                     required = false) String account) {
         try {
-            Located<Message> m = gmail.modifyLabels(messageId, addLabelIds, removeLabelIds, account);
+            Located<Message> m = gmail(ctx).modifyLabels(messageId, addLabelIds, removeLabelIds, account);
             return "Updated message %s in %s. Labels now: %s".formatted(m.value().getId(), m.account().label(),
                     String.join(", ", m.value().getLabelIds()));
         } catch (Exception e) {
@@ -62,7 +68,7 @@ public class GmailWriteTools {
     @McpTool(name = "gmail_create_draft", title = "Create draft",
             description = "Save an email as a draft in one Gmail account without sending it. Prefer this when unsure.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, openWorldHint = false))
-    public String createDraft(
+    public String createDraft(McpTransportContext ctx,
             @McpToolParam(description = "Recipient email addresses") List<String> to,
             @McpToolParam(description = "Subject line") String subject,
             @McpToolParam(description = "Plain text body. Optional when `html` is given.", required = false) String body,
@@ -75,7 +81,7 @@ public class GmailWriteTools {
             @McpToolParam(description = FROM_EMAILS_HELP, required = false) List<EmailAttachment> attachFromEmails,
             @McpToolParam(description = FILES_HELP, required = false) List<NewFile> attachFiles) {
         try {
-            Located<Draft> d = gmail.createDraft(
+            Located<Draft> d = gmail(ctx).createDraft(
                     new Draftable(to, subject, body, html, cc, bcc, replyToMessageId, account, attachFromEmails, attachFiles));
             return "Draft saved in %s (draft id: %s, message id: %s)%s. It has not been sent."
                     .formatted(d.account().label(), d.value().getId(), d.value().getMessage().getId(),
@@ -90,7 +96,7 @@ public class GmailWriteTools {
                     + "undone: always show the user which account it sends from, the recipients, subject, body and "
                     + "attachment names, and get an explicit yes first.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = true, openWorldHint = true))
-    public String sendMessage(
+    public String sendMessage(McpTransportContext ctx,
             @McpToolParam(description = "Recipient email addresses") List<String> to,
             @McpToolParam(description = "Subject line") String subject,
             @McpToolParam(description = "Plain text body. Optional when `html` is given.", required = false) String body,
@@ -103,7 +109,7 @@ public class GmailWriteTools {
             @McpToolParam(description = FROM_EMAILS_HELP, required = false) List<EmailAttachment> attachFromEmails,
             @McpToolParam(description = FILES_HELP, required = false) List<NewFile> attachFiles) {
         try {
-            Located<Message> sent = gmail.send(new Draftable(to, subject, body, html, cc, bcc, replyToMessageId, account, attachFromEmails, attachFiles));
+            Located<Message> sent = gmail(ctx).send(new Draftable(to, subject, body, html, cc, bcc, replyToMessageId, account, attachFromEmails, attachFiles));
             return "Sent from %s%s. Message id: %s, thread: %s."
                     .formatted(sent.account().label(), attachedNote(attachFromEmails, attachFiles),
                             sent.value().getId(), sent.value().getThreadId());
@@ -118,11 +124,11 @@ public class GmailWriteTools {
                     + "Tell the user which account and message first, and get a yes.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false,
                     idempotentHint = true, openWorldHint = false))
-    public String trashMessage(
+    public String trashMessage(McpTransportContext ctx,
             @McpToolParam(description = "Gmail message id") String messageId,
             @McpToolParam(description = ACCOUNT_FOUND_HELP, required = false) String account) {
         try {
-            return "Moved to Trash in " + describe(gmail.trashMessage(messageId, account)) + RESTORE_NOTE;
+            return "Moved to Trash in " + describe(gmail(ctx).trashMessage(messageId, account)) + RESTORE_NOTE;
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
@@ -132,11 +138,11 @@ public class GmailWriteTools {
             description = "Move a message out of Trash, back to where it was.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false,
                     idempotentHint = true, openWorldHint = false))
-    public String untrashMessage(
+    public String untrashMessage(McpTransportContext ctx,
             @McpToolParam(description = "Gmail message id") String messageId,
             @McpToolParam(description = ACCOUNT_FOUND_HELP, required = false) String account) {
         try {
-            return "Restored from Trash in " + describe(gmail.untrashMessage(messageId, account));
+            return "Restored from Trash in " + describe(gmail(ctx).untrashMessage(messageId, account));
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
@@ -148,11 +154,11 @@ public class GmailWriteTools {
                     + "Tell the user which account and conversation first, and get a yes.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false,
                     idempotentHint = true, openWorldHint = false))
-    public String trashThread(
+    public String trashThread(McpTransportContext ctx,
             @McpToolParam(description = "Gmail thread id") String threadId,
             @McpToolParam(description = ACCOUNT_FOUND_HELP, required = false) String account) {
         try {
-            return "Moved conversation to Trash in " + describe(gmail.trashThread(threadId, account)) + RESTORE_NOTE;
+            return "Moved conversation to Trash in " + describe(gmail(ctx).trashThread(threadId, account)) + RESTORE_NOTE;
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
@@ -162,11 +168,11 @@ public class GmailWriteTools {
             description = "Move every message in a thread (conversation) out of Trash.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false,
                     idempotentHint = true, openWorldHint = false))
-    public String untrashThread(
+    public String untrashThread(McpTransportContext ctx,
             @McpToolParam(description = "Gmail thread id") String threadId,
             @McpToolParam(description = ACCOUNT_FOUND_HELP, required = false) String account) {
         try {
-            return "Restored conversation from Trash in " + describe(gmail.untrashThread(threadId, account));
+            return "Restored conversation from Trash in " + describe(gmail(ctx).untrashThread(threadId, account));
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
