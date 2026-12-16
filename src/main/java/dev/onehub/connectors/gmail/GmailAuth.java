@@ -3,6 +3,7 @@ package dev.onehub.connectors.gmail;
 import com.google.api.client.auth.oauth2.AuthorizationCodeRequestUrl;
 import com.google.api.client.auth.oauth2.Credential;
 import com.google.api.client.auth.oauth2.StoredCredential;
+import com.google.api.client.auth.oauth2.TokenResponse;
 import com.google.api.client.extensions.java6.auth.oauth2.AuthorizationCodeInstalledApp;
 import com.google.api.client.extensions.jetty.auth.oauth2.LocalServerReceiver;
 import com.google.api.client.googleapis.auth.oauth2.GoogleAuthorizationCodeFlow;
@@ -40,10 +41,11 @@ import java.util.regex.Pattern;
  *       PC, opening Google in the local browser. This is the owner's original store.</li>
  *   <li><b>Web</b>: the "Web application" client in
  *       {@code ~/.one-hub/google-web-credentials.json}, with one token folder per hub
- *       user ({@code users/<name>/gmail-tokens/}). Filled from the hub's own web
- *       pages, so friends can link Gmail without running anything.</li>
+ *       user ({@code users/<email>/gmail-tokens/}). Filled by Google sign-in on the
+ *       hub's own web pages, so nobody has to run anything. Tokens are saved under
+ *       the mailbox's email address.</li>
  * </ul>
- * Each token is saved under the name you chose (e.g. "work", "personal").
+ * Desktop tokens are saved under the name given to {@code link-gmail} (e.g. "work").
  */
 public class GmailAuth {
 
@@ -168,38 +170,12 @@ public class GmailAuth {
     }
 
     /**
-     * Web sign-in, step 1: the Google page to send the person to. Google comes back
-     * to {@code redirectUri} with a code and the same {@code state}.
+     * Saves tokens Google gave the hub's web sign-in (see GoogleWeb) under
+     * {@code key}, the mailbox's email address.
      */
-    public String authorizationUrl(String redirectUri, String state) throws IOException {
-        return flow().newAuthorizationUrl().setRedirectUri(redirectUri).setState(state)
-                .set("prompt", "select_account consent") // pick the account, and always get a refresh token
-                .build();
-    }
-
-    /** Web sign-in, step 2: trades Google's code for tokens, saves them under the name. Returns the email. */
-    public String linkWithCode(String rawName, String code, String redirectUri) throws IOException {
-        String name = normalizeName(rawName);
-        GoogleAuthorizationCodeFlow f = flow();
-        var tokens = f.newTokenRequest(code).setRedirectUri(redirectUri).execute();
-        clients.remove(name);
-        Credential credential = f.createAndStoreCredential(tokens, name);
-        Gmail gmail = build(credential);
-        String email = gmail.users().getProfile("me").execute().getEmailAddress();
-        clients.put(name, gmail);
-        return email;
-    }
-
-    /** Gives a linked account a new name, keeping its token. */
-    public void rename(String rawFrom, String rawTo) throws IOException {
-        String from = normalizeName(rawFrom), to = normalizeName(rawTo);
-        DataStore<StoredCredential> store = flow().getCredentialDataStore();
-        StoredCredential c = store.get(from);
-        if (c == null) throw new IllegalArgumentException("No Gmail account named \"" + from + "\".");
-        if (store.containsKey(to)) throw new IllegalArgumentException("There is already an account named \"" + to + "\".");
-        store.set(to, c);
-        store.delete(from);
-        clients.remove(from);
+    public void store(String key, TokenResponse tokens) throws IOException {
+        clients.remove(key);
+        flow().createAndStoreCredential(tokens, key);
     }
 
     public boolean has(String name) {

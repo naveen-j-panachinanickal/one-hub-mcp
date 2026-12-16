@@ -58,7 +58,7 @@ class AttachmentsTest {
         FakeGmail mail = new FakeGmail()
                 .on("/attachments/A1", "{\"size\":5,\"data\":\"aGVsbG8\"}")
                 .on("/messages/m1", msg);
-        GmailService service = new GmailService(FakeGmail.accounts(Map.of(new Account("work", "w@example.com"), mail)));
+        GmailService service = new GmailService(FakeGmail.accounts(Map.of(new Account("work", "w@example.com", List.of("work")), mail)));
 
         var f = service.attachment("m1", "notes.txt", null);
 

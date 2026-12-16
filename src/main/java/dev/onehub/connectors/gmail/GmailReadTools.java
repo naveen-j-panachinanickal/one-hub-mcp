@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class GmailReadTools {
 
-    static final String ACCOUNT_HELP = "Which linked Gmail account: its name (e.g. work) or email address. "
+    static final String ACCOUNT_HELP = "Which mailbox: its email address or a tag (e.g. work, finance). "
             + "See gmail_list_accounts.";
 
     private final GmailUsers users;
@@ -37,14 +37,14 @@ public class GmailReadTools {
     }
 
     @McpTool(name = "gmail_list_accounts", title = "List Gmail accounts",
-            description = "List every Gmail account linked to this hub, with its name and email address. "
-                    + "Use the name or email as the `account` parameter of other gmail_ tools.",
+            description = "List every mailbox linked to the user's hub, with its email address and tags. The one tagged "
+                    + "primary sends when no account is named. Use an address or tag as the `account` of other gmail_ tools.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
     public String listAccounts(McpTransportContext ctx) {
         try {
             List<Account> all = gmail(ctx).accounts();
-            return "Linked Gmail accounts (" + all.size() + "):\n" + all.stream()
-                    .map(a -> "- " + a.name() + ": " + (a.email() == null ? "(token not working, re-link it)" : a.email()))
+            return "Linked mailboxes (" + all.size() + "):\n" + all.stream()
+                    .map(a -> "- " + a.label() + (a.email() == null ? " (token not working, re-link it)" : ""))
                     .collect(Collectors.joining("\n"));
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
@@ -58,7 +58,7 @@ public class GmailReadTools {
         try {
             List<String> out = new ArrayList<>();
             for (Located<Profile> p : gmail(ctx).profiles(account)) {
-                out.add("Account: %s\nEmail: %s\nMessages: %d\nThreads: %d".formatted(p.account().name(),
+                out.add("Account: %s\nEmail: %s\nMessages: %d\nThreads: %d".formatted(p.account().label(),
                         p.value().getEmailAddress(), p.value().getMessagesTotal(), p.value().getThreadsTotal()));
             }
             return String.join("\n\n", out);
@@ -94,12 +94,12 @@ public class GmailReadTools {
 
     private static String formatPage(SearchPage page) {
         List<String> out = page.messages().stream()
-                .map(m -> "account: " + page.account().name() + "\n" + GmailFormat.summary(m)
+                .map(m -> "account: " + page.account().id() + "\n" + GmailFormat.summary(m)
                         + "\nSnippet: " + (m.getSnippet() == null ? "" : m.getSnippet()))
                 .toList();
         String head = "### " + page.account().label() + ": " + (out.isEmpty() ? "no matches" : out.size() + " result(s)");
         String more = page.nextPageToken() == null ? ""
-                : "\n\nnext_page_token for account " + page.account().name() + ": " + page.nextPageToken();
+                : "\n\nnext_page_token for account " + page.account().id() + ": " + page.nextPageToken();
         return head + (out.isEmpty() ? "" : "\n\n" + String.join("\n\n---\n\n", out)) + more;
     }
 
@@ -115,7 +115,7 @@ public class GmailReadTools {
             @McpToolParam(description = "Body format: text (default) or html", required = false) String format) {
         try {
             Located<Message> m = gmail(ctx).message(messageId, account);
-            return "account: " + m.account().name() + "\n" + GmailFormat.full(m.value(), BodyFormat.parse(format));
+            return "account: " + m.account().id() + "\n" + GmailFormat.full(m.value(), BodyFormat.parse(format));
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
@@ -133,7 +133,7 @@ public class GmailReadTools {
             @McpToolParam(description = ACCOUNT_HELP, required = false) String account) {
         try {
             Located<AttachmentReader.File> f = gmail(ctx).attachment(messageId, attachment, account);
-            String head = "account: %s\nAttachment: %s (%s, %s)\n".formatted(f.account().name(), f.value().filename(),
+            String head = "account: %s\nAttachment: %s (%s, %s)\n".formatted(f.account().id(), f.value().filename(),
                     f.value().mimeType(), Attachments.humanSize(f.value().data().length));
             return switch (AttachmentReader.read(f.value())) {
                 case AttachmentReader.Text t -> CallToolResult.builder().addTextContent(head + "\n" + t.text()).build();
@@ -159,7 +159,7 @@ public class GmailReadTools {
         try {
             Located<Thread> t = gmail(ctx).thread(threadId, account);
             List<Message> msgs = t.value().getMessages() == null ? List.of() : t.value().getMessages();
-            return "account: %s\nThread %s, %d message(s)\n\n".formatted(t.account().name(), threadId, msgs.size())
+            return "account: %s\nThread %s, %d message(s)\n\n".formatted(t.account().id(), threadId, msgs.size())
                     + msgs.stream().map(m -> GmailFormat.full(m, BodyFormat.TEXT)).collect(Collectors.joining("\n\n=====\n\n"));
         } catch (Exception e) {
             throw GmailErrors.wrap(e);

@@ -1,127 +1,79 @@
 package dev.onehub.connectors.gmail;
 
-import dev.onehub.HubProperties;
-import dev.onehub.web.Html;
+import dev.onehub.google.GoogleWeb;
 import dev.onehub.web.WebSessions;
 import dev.onehub.web.WebSessions.Session;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
-import java.security.SecureRandom;
-import java.util.Base64;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.List;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Linking a Gmail account through the hub's own web pages, so nobody has to run
- * {@code link-gmail} on a PC.
+ * Linking more mailboxes through Google sign-in on the hub (from Claude with
+ * {@code gmail_link_account}, or the dashboard), plus the dashboard's Gmail
+ * buttons: change tags and unlink.
  *
- * <ol>
- *   <li>A signed-in user asks to link an account under a name, from Claude
- *       ({@code gmail_link_account}) or the dashboard. We remember
- *       (user, name) under a random one-time "state" for 15 minutes.</li>
- *   <li>{@code /hub/gmail/start} sends the browser to Google's sign-in page.</li>
- *   <li>Google sends the browser back to {@code /hub/gmail/callback} with a code
- *       and the same state. The state tells us whose account it is, so the
- *       token lands in that user's own folder.</li>
- * </ol>
- * This needs a "Web application" OAuth client in Google Cloud whose redirect URI
- * is {@code <ONEHUB_PUBLIC_URL>/hub/gmail/callback}.
+ * <p>The person picks a Google account; whatever address they pick is linked to
+ * the signed-in hub user, under that address, with the tags they asked for.
  */
 @RestController
 @Profile("!stdio")
 public class GmailWebLink {
 
-    static final long STATE_TTL_MS = 15 * 60 * 1000;
-    private static final SecureRandom RANDOM = new SecureRandom();
-
-    record Pending(String user, String name, long created) {}
-
     private final GmailUsers users;
+    private final GoogleWeb google;
     private final WebSessions sessions;
-    private final String base;
-    private final Map<String, Pending> pending = new ConcurrentHashMap<>();
 
-    public GmailWebLink(GmailUsers users, WebSessions sessions, HubProperties props) {
+    public GmailWebLink(GmailUsers users, GoogleWeb google, WebSessions sessions) {
         this.users = users;
+        this.google = google;
         this.sessions = sessions;
-        this.base = props.baseUrl();
     }
 
-    String callbackUrl() {
-        return base + "/hub/gmail/callback";
-    }
-
-    /** Step 1: a one-time link that starts Google sign-in for this user's account name. */
-    public String start(String user, String rawName) {
-        String name = GmailAuth.normalizeName(rawName);
-        users.webStore(user); // fails early with a clear message if web linking isn't set up
-        long now = System.currentTimeMillis();
-        pending.values().removeIf(p -> now - p.created() > STATE_TTL_MS);
-        byte[] b = new byte[24];
-        RANDOM.nextBytes(b);
-        String state = Base64.getUrlEncoder().withoutPadding().encodeToString(b);
-        pending.put(state, new Pending(user, name, now));
-        return base + "/hub/gmail/start?state=" + state;
-    }
-
-    private Pending pendingFor(String state) {
-        Pending p = state == null ? null : pending.get(state);
-        return p == null || System.currentTimeMillis() - p.created() > STATE_TTL_MS ? null : p;
-    }
-
-    // ---- step 2 and 3 ----
-
-    @GetMapping(path = "/hub/gmail/start", produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> redirectToGoogle(@RequestParam(value = "state", required = false) String state) {
-        Pending p = pendingFor(state);
-        if (p == null) return page(HttpStatus.BAD_REQUEST, "This link has expired or was already used. Ask for a new one.", true);
-        try {
-            String url = users.webStore(p.user()).authorizationUrl(callbackUrl(), state);
-            return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(url)).build();
-        } catch (Exception e) {
-            return page(HttpStatus.INTERNAL_SERVER_ERROR, GmailErrors.message(e), true);
-        }
-    }
-
-    @GetMapping(path = "/hub/gmail/callback", produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> callback(@RequestParam(value = "state", required = false) String state,
-                                           @RequestParam(value = "code", required = false) String code,
-                                           @RequestParam(value = "error", required = false) String error) {
-        Pending p = state == null ? null : pending.remove(state); // single use
-        if (p == null || System.currentTimeMillis() - p.created() > STATE_TTL_MS) {
-            return page(HttpStatus.BAD_REQUEST, "This sign-in has expired or was already used. Start again.", true);
-        }
-        if (error != null || code == null) {
-            return page(HttpStatus.BAD_REQUEST, "Google didn't link the account (" + (error == null ? "no code" : error)
-                    + "). Nothing was changed.", true);
-        }
-        try {
-            String email = users.webStore(p.user()).linkWithCode(p.name(), code, callbackUrl());
-            users.linked(p.user());
-            return page(HttpStatus.OK, "Linked " + email + " as \"" + p.name() + "\". You can close this tab and go "
-                    + "back to Claude, or open your dashboard.", false);
-        } catch (Exception e) {
-            return page(HttpStatus.BAD_REQUEST, "Linking failed: " + GmailErrors.message(e), true);
-        }
+    /** A one-time link (15 minutes) that signs in to Google and links that mailbox for {@code user}. */
+    public String start(String user, List<String> tags) {
+        List<String> clean = GmailTags.normalize(tags);
+        return google.start(List.of(users.scope()), null, grant -> {
+            if (!grant.allows(users.scope())) {
+                return GoogleWeb.page(HttpStatus.BAD_REQUEST, "Google didn't give access to " + grant.email()
+                        + "'s mail (the Gmail box was unticked?). Nothing was linked; try again and allow it.");
+            }
+            users.link(user, grant.email(), grant.tokens(), clean);
+            List<String> now = users.accounts(user).tags().of(grant.email());
+            return GoogleWeb.page(HttpStatus.OK, "Linked " + grant.email() + (now.isEmpty() ? "" : " with tags: "
+                    + String.join(", ", now)) + ". You can close this tab and go back to Claude.");
+        });
     }
 
     // ---- dashboard buttons ----
 
     @PostMapping(path = "/dashboard/gmail/link", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> linkFromDashboard(HttpServletRequest req, @RequestParam("csrf") String csrf,
-                                                    @RequestParam("name") String name) {
+                                                    @RequestParam(value = "tags", required = false) String tags) {
         Session s = sessions.forPost(req, csrf);
         if (s == null) return back(req, "Please sign in again.");
         try {
-            return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(start(s.user(), name))).build();
+            return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(start(s.user(), split(tags)))).build();
+        } catch (Exception e) {
+            return back(req, GmailErrors.message(e));
+        }
+    }
+
+    @PostMapping(path = "/dashboard/gmail/tags", produces = MediaType.TEXT_HTML_VALUE)
+    public ResponseEntity<String> tags(HttpServletRequest req, @RequestParam("csrf") String csrf,
+                                       @RequestParam("account") String account,
+                                       @RequestParam(value = "tags", required = false) String tags) {
+        Session s = sessions.forPost(req, csrf);
+        if (s == null) return back(req, "Please sign in again.");
+        try {
+            List<String> now = users.setTags(s.user(), account, split(tags));
+            return back(req, "Tags for " + account + ": " + (now.isEmpty() ? "none" : String.join(", ", now)) + ".");
         } catch (Exception e) {
             return back(req, GmailErrors.message(e));
         }
@@ -129,37 +81,22 @@ public class GmailWebLink {
 
     @PostMapping(path = "/dashboard/gmail/unlink", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> unlink(HttpServletRequest req, @RequestParam("csrf") String csrf,
-                                         @RequestParam("name") String name) {
+                                         @RequestParam("account") String account) {
         Session s = sessions.forPost(req, csrf);
         if (s == null) return back(req, "Please sign in again.");
         try {
-            return back(req, users.unlink(s.user(), name) ? "Unlinked \"" + name + "\"." : "No account named \"" + name + "\".");
+            return back(req, "Unlinked " + users.unlink(s.user(), account) + ".");
         } catch (Exception e) {
             return back(req, GmailErrors.message(e));
         }
     }
 
-    @PostMapping(path = "/dashboard/gmail/rename", produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> rename(HttpServletRequest req, @RequestParam("csrf") String csrf,
-                                         @RequestParam("name") String name, @RequestParam("to") String to) {
-        Session s = sessions.forPost(req, csrf);
-        if (s == null) return back(req, "Please sign in again.");
-        try {
-            users.rename(s.user(), name, to);
-            return back(req, "Renamed \"" + name + "\" to \"" + GmailAuth.normalizeName(to) + "\".");
-        } catch (Exception e) {
-            return back(req, GmailErrors.message(e));
-        }
+    private static List<String> split(String tags) {
+        return tags == null || tags.isBlank() ? List.of() : List.of(tags);
     }
 
     private ResponseEntity<String> back(HttpServletRequest req, String notice) {
         sessions.notice(req, notice);
         return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create("/dashboard")).build();
-    }
-
-    private static ResponseEntity<String> page(HttpStatus status, String text, boolean error) {
-        String body = "<h2>Link Gmail</h2><p class=\"" + (error ? "err" : "ok") + "\">" + Html.esc(text) + "</p>"
-                + "<p><a href=\"/dashboard\">Open your One Hub dashboard</a></p>";
-        return ResponseEntity.status(status).contentType(MediaType.TEXT_HTML).body(Html.page("Link Gmail", body));
     }
 }

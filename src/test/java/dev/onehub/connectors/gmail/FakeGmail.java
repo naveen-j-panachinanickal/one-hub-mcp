@@ -63,8 +63,8 @@ final class FakeGmail {
     /** Accounts backed by fake Gmail clients instead of real Google tokens. */
     static GmailAccounts accounts(Map<Account, FakeGmail> fakes) {
         Map<String, Gmail> clients = new LinkedHashMap<>();
-        fakes.forEach((a, f) -> clients.put(a.name(), f.client()));
-        return new GmailAccounts(List.of(), null) {
+        fakes.forEach((a, f) -> clients.put(a.key(), f.client()));
+        return new GmailAccounts(List.of(), new GmailTags(null), null) {
             @Override
             public List<Account> all() {
                 return List.copyOf(fakes.keySet());
@@ -72,7 +72,7 @@ final class FakeGmail {
 
             @Override
             public Gmail gmail(Account a) {
-                return clients.get(a.name());
+                return clients.get(a.key());
             }
         };
     }

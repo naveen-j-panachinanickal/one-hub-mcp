@@ -16,8 +16,8 @@ import org.junit.jupiter.api.Test;
 
 class GmailServiceSendTest {
 
-    private final Account work = new Account("work", "work@example.com");
-    private final Account personal = new Account("personal", "me@example.com");
+    private final Account work = new Account("work", "work@example.com", List.of("work"));
+    private final Account personal = new Account("personal", "me@example.com", List.of("personal"));
 
     @Test
     void forwardsAFileFromAnotherAccountAndAddsANewOne() throws Exception {
@@ -38,7 +38,7 @@ class GmailServiceSendTest {
                 List.of(new EmailAttachment("p1", "bill.pdf", null)),
                 List.of(new NewFile("notes.txt", "hello", null, null))));
 
-        assertEquals("work", sent.account().name());
+        assertEquals("work", sent.account().key());
         assertTrue(personalMail.calls.stream().noneMatch(c -> c.startsWith("POST")), "nothing sent from personal");
         String mime = sentMime(workMail);
         assertTrue(mime.contains("filename=bill.pdf"), mime);

@@ -3,6 +3,8 @@ package dev.onehub.connectors.gmail;
 import static dev.onehub.web.Html.esc;
 
 import dev.onehub.connectors.Connector;
+import dev.onehub.connectors.gmail.GmailAccounts.Account;
+import dev.onehub.google.GoogleWeb;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -26,74 +28,93 @@ public class GmailConnector implements Connector {
         return "Gmail";
     }
 
+    /** Signing in to the hub with Google also links that Gmail, so the main mailbox is there from the start. */
+    @Override
+    public List<String> signInScopes() {
+        return List.of(users.scope());
+    }
+
+    @Override
+    public void onGoogleSignIn(String user, GoogleWeb.Grant grant) throws Exception {
+        // Only the hub account's own mailbox, and only if they allowed mail access.
+        if (grant.email().equals(user) && grant.allows(users.scope())) users.link(user, grant.email(), grant.tokens(), List.of());
+    }
+
     @Override
     public Status status(String user) {
-        GmailAccounts accounts = users.accounts(user);
-        List<String> names = accounts.names();
-        if (names.isEmpty()) return new Status(false, "no account linked (use gmail_link_account, the dashboard, or link-gmail on a PC)");
+        List<Account> all;
+        try {
+            all = users.accounts(user).all();
+        } catch (IllegalStateException e) {
+            return new Status(false, "no mailbox linked (use gmail_link_account, the dashboard, or link-gmail on a PC)");
+        }
         List<String> rows = new ArrayList<>();
         boolean anyReady = false;
-        for (String name : names) {
-            try {
-                String email = accounts.storeOf(name).gmail(name).users().getProfile("me").execute().getEmailAddress();
-                rows.add(name + " = " + email);
-                anyReady = true;
-            } catch (Exception e) {
-                rows.add(name + " = not working (" + GmailErrors.message(e) + "; link it again)");
-            }
+        for (Account a : all) {
+            String health = health(user, a);
+            anyReady |= health == null;
+            rows.add(a.label() + (health == null ? "" : " (not working: " + health + "; link it again)"));
         }
-        return new Status(anyReady, names.size() + " account(s) linked: " + String.join("; ", rows)
+        return new Status(anyReady, all.size() + " mailbox(es): " + String.join("; ", rows)
                 + (users.readOnly() ? " (read-only)" : ""));
     }
 
-    /** The Gmail card: each linked account with its health, and buttons to link, re-link, rename and unlink. */
+    /** Null if the mailbox answers, else why not. */
+    private String health(String user, Account a) {
+        if (a.email() == null) return "token not working";
+        try {
+            users.accounts(user).gmail(a).users().getProfile("me").execute();
+            return null;
+        } catch (Exception e) {
+            return GmailErrors.message(e);
+        }
+    }
+
+    /** The Gmail card: each mailbox with its health and tags, and buttons to re-link, retag and unlink. */
     @Override
     public String dashboardHtml(String user, String csrf) {
-        GmailAccounts accounts = users.accounts(user);
         StringBuilder html = new StringBuilder("<div class=\"card\"><h3>Gmail</h3>");
-        List<String> names = accounts.names();
-        if (names.isEmpty()) html.append("<p>No Gmail account linked yet.</p>");
-        for (String name : names) {
-            String detail;
-            boolean ok;
-            try {
-                detail = accounts.storeOf(name).gmail(name).users().getProfile("me").execute().getEmailAddress();
-                ok = true;
-            } catch (Exception e) {
-                detail = "not working: " + GmailErrors.message(e) + ". Link it again.";
-                ok = false;
-            }
-            html.append("<div class=\"row\"><b>").append(esc(name)).append("</b> <span class=\"")
-                    .append(ok ? "ok" : "err").append("\">").append(esc(detail)).append("</span></div>")
-                    .append("<div class=\"row\">")
-                    .append(form("/dashboard/gmail/link", csrf, name, "", ok ? "Re-link" : "Link again", ""))
-                    .append(form("/dashboard/gmail/rename", csrf, name,
-                            "<input name=\"to\" placeholder=\"new name\" required size=\"10\">", "Rename", ""))
-                    .append(form("/dashboard/gmail/unlink", csrf, name, "", "Unlink", "danger"))
-                    .append("</div>");
+        List<Account> all;
+        try {
+            all = users.accounts(user).all();
+        } catch (IllegalStateException e) {
+            all = List.of();
+            html.append("<p>No mailbox linked yet.</p>");
         }
+        for (Account a : all) {
+            String health = health(user, a);
+            html.append("<div class=\"row\"><b>").append(esc(a.id())).append("</b> ")
+                    .append(health == null ? "<span class=\"ok\">working</span>"
+                            : "<span class=\"err\">not working: " + esc(health) + "</span>")
+                    .append("</div><div class=\"row\">")
+                    .append("<form method=\"post\" action=\"/dashboard/gmail/tags\">").append(csrfField(csrf))
+                    .append(hidden("account", a.id()))
+                    .append("<input name=\"tags\" list=\"tag-ideas\" size=\"28\" value=\"").append(esc(String.join(", ", a.tags())))
+                    .append("\" placeholder=\"tags, e.g. work, finance\"><button>Save tags</button></form>")
+                    .append("<form method=\"post\" action=\"/dashboard/gmail/link\">").append(csrfField(csrf))
+                    .append("<button>").append(health == null ? "Re-link" : "Link again").append("</button></form>")
+                    .append("<form method=\"post\" action=\"/dashboard/gmail/unlink\">").append(csrfField(csrf))
+                    .append(hidden("account", a.id())).append("<button class=\"danger\">Unlink</button></form></div>");
+        }
+        html.append("<datalist id=\"tag-ideas\">");
+        for (String t : GmailTags.SUGGESTED) html.append("<option value=\"").append(t).append("\">");
+        html.append("</datalist>");
         if (users.webLinkingReady()) {
-            html.append("<form class=\"row\" method=\"post\" action=\"/dashboard/gmail/link\">")
-                    .append(csrfField(csrf))
-                    .append("<input name=\"name\" placeholder=\"name, e.g. personal\" required pattern=\"[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}\">")
-                    .append("<button class=\"primary\">Link a Gmail account</button></form>")
-                    .append("<p class=\"muted\">You'll sign in with Google. While the Google app is in testing, your Gmail "
-                            + "address must be on the hub owner's test-user list, Google shows an \"unverified app\" "
-                            + "warning, and links expire after 7 days (use Re-link).</p>");
-        } else {
-            html.append("<p class=\"muted\">Linking Gmail from this page isn't set up yet: the hub owner needs to add "
-                    + "a Google \"Web application\" client (see the README).</p>");
+            html.append("<form class=\"row\" method=\"post\" action=\"/dashboard/gmail/link\">").append(csrfField(csrf))
+                    .append("<input name=\"tags\" list=\"tag-ideas\" placeholder=\"tags for it, e.g. work\">")
+                    .append("<button class=\"primary\">Link another Gmail</button></form>")
+                    .append("<p class=\"muted\">Tags let you say \"send from work\". The <b>primary</b> mailbox sends when you "
+                            + "don't say which. While the Google app is in testing, each address must be on the owner's "
+                            + "Google test-user list, and links expire after 7 days (use Re-link).</p>");
         }
         return html.append("</div>").toString();
     }
 
-    private static String form(String action, String csrf, String name, String extra, String label, String cls) {
-        return "<form method=\"post\" action=\"" + action + "\">" + csrfField(csrf)
-                + "<input type=\"hidden\" name=\"name\" value=\"" + esc(name) + "\">" + extra
-                + "<button class=\"" + cls + "\">" + label + "</button></form>";
+    private static String hidden(String name, String value) {
+        return "<input type=\"hidden\" name=\"" + name + "\" value=\"" + esc(value) + "\">";
     }
 
     private static String csrfField(String csrf) {
-        return "<input type=\"hidden\" name=\"csrf\" value=\"" + esc(csrf) + "\">";
+        return hidden("csrf", csrf);
     }
 }
