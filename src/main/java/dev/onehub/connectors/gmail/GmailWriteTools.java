@@ -4,6 +4,8 @@ import com.google.api.services.gmail.model.Draft;
 import com.google.api.services.gmail.model.Message;
 import dev.onehub.connectors.gmail.GmailAccounts.Located;
 import dev.onehub.connectors.gmail.GmailService.Draftable;
+import dev.onehub.connectors.gmail.GmailService.EmailAttachment;
+import dev.onehub.connectors.gmail.GmailService.NewFile;
 import java.util.List;
 import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
@@ -25,6 +27,11 @@ public class GmailWriteTools {
 
     private static final String ACCOUNT_FOUND_HELP = GmailReadTools.ACCOUNT_HELP + " Found automatically if left out.";
     private static final String RESTORE_NOTE = " It stays restorable from Trash for 30 days.";
+
+    private static final String FROM_EMAILS_HELP = "Files already in a linked mailbox to attach, e.g. to pass an "
+            + "invoice from one account to another. Each: messageId, attachment (file name or part id), optional account.";
+    private static final String FILES_HELP = "New files to attach that you create, each with filename and either "
+            + "text (for txt/csv/md/html...) or base64 (binary). The whole email must stay under 25 MB.";
 
     private final GmailService gmail;
 
@@ -64,20 +71,24 @@ public class GmailWriteTools {
             @McpToolParam(description = "Bcc addresses", required = false) List<String> bcc,
             @McpToolParam(description = "Gmail message id to reply to; keeps the reply in the same thread",
                     required = false) String replyToMessageId,
-            @McpToolParam(description = FROM_HELP, required = false) String account) {
+            @McpToolParam(description = FROM_HELP, required = false) String account,
+            @McpToolParam(description = FROM_EMAILS_HELP, required = false) List<EmailAttachment> attachFromEmails,
+            @McpToolParam(description = FILES_HELP, required = false) List<NewFile> attachFiles) {
         try {
             Located<Draft> d = gmail.createDraft(
-                    new Draftable(to, subject, body, html, cc, bcc, replyToMessageId, account));
-            return "Draft saved in %s (draft id: %s, message id: %s). It has not been sent."
-                    .formatted(d.account().label(), d.value().getId(), d.value().getMessage().getId());
+                    new Draftable(to, subject, body, html, cc, bcc, replyToMessageId, account, attachFromEmails, attachFiles));
+            return "Draft saved in %s (draft id: %s, message id: %s)%s. It has not been sent."
+                    .formatted(d.account().label(), d.value().getId(), d.value().getMessage().getId(),
+                            attachedNote(attachFromEmails, attachFiles));
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
     }
 
     @McpTool(name = "gmail_send_message", title = "Send email",
-            description = "Send an email now from one linked account. This cannot be undone: always show the user "
-                    + "which account it sends from, the recipients, subject and body, and get an explicit yes first.",
+            description = "Send an email now from one linked account, optionally with HTML and attachments. This cannot be "
+                    + "undone: always show the user which account it sends from, the recipients, subject, body and "
+                    + "attachment names, and get an explicit yes first.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = true, openWorldHint = true))
     public String sendMessage(
             @McpToolParam(description = "Recipient email addresses") List<String> to,
@@ -88,11 +99,14 @@ public class GmailWriteTools {
             @McpToolParam(description = "Bcc addresses", required = false) List<String> bcc,
             @McpToolParam(description = "Gmail message id to reply to; keeps the reply in the same thread",
                     required = false) String replyToMessageId,
-            @McpToolParam(description = FROM_HELP, required = false) String account) {
+            @McpToolParam(description = FROM_HELP, required = false) String account,
+            @McpToolParam(description = FROM_EMAILS_HELP, required = false) List<EmailAttachment> attachFromEmails,
+            @McpToolParam(description = FILES_HELP, required = false) List<NewFile> attachFiles) {
         try {
-            Located<Message> sent = gmail.send(new Draftable(to, subject, body, html, cc, bcc, replyToMessageId, account));
-            return "Sent from %s. Message id: %s, thread: %s."
-                    .formatted(sent.account().label(), sent.value().getId(), sent.value().getThreadId());
+            Located<Message> sent = gmail.send(new Draftable(to, subject, body, html, cc, bcc, replyToMessageId, account, attachFromEmails, attachFiles));
+            return "Sent from %s%s. Message id: %s, thread: %s."
+                    .formatted(sent.account().label(), attachedNote(attachFromEmails, attachFiles),
+                            sent.value().getId(), sent.value().getThreadId());
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
@@ -156,6 +170,11 @@ public class GmailWriteTools {
         } catch (Exception e) {
             throw GmailErrors.wrap(e);
         }
+    }
+
+    private static String attachedNote(List<EmailAttachment> fromEmails, List<NewFile> files) {
+        int n = (fromEmails == null ? 0 : fromEmails.size()) + (files == null ? 0 : files.size());
+        return n == 0 ? "" : " with " + n + " attachment(s)";
     }
 
     private static String describe(Located<Message> m) {

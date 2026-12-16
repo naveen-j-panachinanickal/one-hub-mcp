@@ -80,4 +80,23 @@ class MailTextTest {
         return new MessagePart().setMimeType(mime).setFilename("")
                 .setBody(new MessagePartBody().encodeData(text.getBytes(StandardCharsets.UTF_8)));
     }
+
+    @Test
+    void attachmentsGoInAMixedMessageAfterTheBody() throws Exception {
+        var file = new MailText.OutgoingFile("../report.csv", "text/csv", "a,b\n1,2".getBytes(StandardCharsets.UTF_8));
+        String mime = decode(MailText.buildRaw(new MailText.Outgoing(List.of("a@example.com"), null, null,
+                "Report", "See attached", "<p>See attached</p>", null, null, List.of(file))));
+        assertTrue(mime.contains("multipart/mixed"), mime);
+        assertTrue(mime.contains("multipart/alternative"), "HTML body kept inside the mixed message");
+        assertTrue(mime.contains("filename=_report.csv"), mime);
+        assertTrue(mime.contains("Content-Disposition: attachment"), mime);
+        assertTrue(mime.indexOf("See attached") < mime.indexOf("a,b"), "body first, then the file");
+    }
+
+    @Test
+    void fileNamesCannotCarryPathsOrHeaders() {
+        assertEquals("_.._etc_passwd", MailText.safeFileName("../../etc/passwd"));
+        assertEquals("a b.txt", MailText.safeFileName("a\r\nb.txt"));
+        assertEquals("attachment", MailText.safeFileName(".."));
+    }
 }

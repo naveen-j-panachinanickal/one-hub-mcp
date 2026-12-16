@@ -21,6 +21,8 @@ import java.util.Map;
 final class FakeGmail {
 
     final List<String> calls = new ArrayList<>();
+    /** Request bodies, in the same order as {@link #calls} ("" when none). */
+    final List<String> bodies = new ArrayList<>();
     private final Map<String, String> routes = new LinkedHashMap<>();
 
     /** Answer requests whose "METHOD url" contains {@code match} with {@code json}. */
@@ -38,6 +40,11 @@ final class FakeGmail {
                     public LowLevelHttpResponse execute() {
                         String call = method + " " + url;
                         calls.add(call);
+                        try {
+                            bodies.add(getContentAsString());
+                        } catch (java.io.IOException e) {
+                            bodies.add("");
+                        }
                         for (var r : routes.entrySet()) {
                             if (call.contains(r.getKey())) {
                                 return new MockLowLevelHttpResponse().setContentType("application/json")

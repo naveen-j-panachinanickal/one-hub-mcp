@@ -3,11 +3,14 @@ package dev.onehub.connectors.gmail;
 import com.google.api.services.gmail.model.Message;
 import com.google.api.services.gmail.model.MessagePart;
 import com.google.api.services.gmail.model.MessagePartHeader;
+import jakarta.activation.DataHandler;
+import jakarta.mail.Part;
 import jakarta.mail.Session;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
+import jakarta.mail.util.ByteArrayDataSource;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -80,10 +83,23 @@ public final class MailText {
      * inReplyTo/references keep a reply in the same conversation.
      */
     public record Outgoing(List<String> to, List<String> cc, List<String> bcc, String subject, String body,
-                           String html, String inReplyTo, String references) {}
+                           String html, String inReplyTo, String references, List<OutgoingFile> files) {
+        public Outgoing(List<String> to, List<String> cc, List<String> bcc, String subject, String body,
+                        String html, String inReplyTo, String references) {
+            this(to, cc, bcc, subject, body, html, inReplyTo, references, List.of());
+        }
+    }
+
+    /** A file to attach to an outgoing email. */
+    public record OutgoingFile(String filename, String mimeType, byte[] data) {}
 
     /** Builds the base64url RFC 822 message the Gmail API expects in {@code raw}. */
     public static String buildRaw(Outgoing e) throws Exception {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(buildMime(e));
+    }
+
+    /** Builds the RFC 822 message as bytes (for Gmail's upload endpoint, used for large emails). */
+    public static byte[] buildMime(Outgoing e) throws Exception {
         MimeMessage msg = new MimeMessage(Session.getInstance(new Properties()));
         msg.setRecipients(jakarta.mail.Message.RecipientType.TO, addresses(e.to()));
         if (e.cc() != null && !e.cc().isEmpty()) msg.setRecipients(jakarta.mail.Message.RecipientType.CC, addresses(e.cc()));
@@ -94,20 +110,54 @@ public final class MailText {
         if (e.references() != null && !e.references().isBlank()) msg.setHeader("References", oneLine(e.references()));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         msg.writeTo(out);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray());
+        return out.toByteArray();
     }
 
+    /**
+     * Plain text only: a single text part. With HTML: multipart/alternative.
+     * With files: multipart/mixed holding the body first, then each file.
+     */
     private static void setContent(MimeMessage msg, Outgoing e) throws Exception {
+        boolean hasFiles = e.files() != null && !e.files().isEmpty();
+        boolean hasHtml = e.html() != null && !e.html().isBlank();
         String text = e.body() == null ? "" : e.body();
-        if (e.html() == null || e.html().isBlank()) {
+        if (!hasFiles && !hasHtml) {
             msg.setText(text, "UTF-8");
             return;
         }
+        if (!hasFiles) {
+            msg.setContent(alternative(text, e.html()));
+            return;
+        }
+        MimeBodyPart bodyPart = new MimeBodyPart();
+        if (hasHtml) bodyPart.setContent(alternative(text, e.html()));
+        else bodyPart.setText(text, "UTF-8");
+        MimeMultipart mixed = new MimeMultipart("mixed", bodyPart);
+        for (OutgoingFile f : e.files()) mixed.addBodyPart(filePart(f));
+        msg.setContent(mixed);
+    }
+
+    private static MimeMultipart alternative(String text, String html) throws Exception {
         MimeBodyPart plain = new MimeBodyPart();
-        plain.setText(text.isBlank() ? htmlToText(e.html()) : text, "UTF-8");
-        MimeBodyPart html = new MimeBodyPart();
-        html.setText(e.html(), "UTF-8", "html");
-        msg.setContent(new MimeMultipart("alternative", plain, html));
+        plain.setText(text.isBlank() ? htmlToText(html) : text, "UTF-8");
+        MimeBodyPart htmlPart = new MimeBodyPart();
+        htmlPart.setText(html, "UTF-8", "html");
+        return new MimeMultipart("alternative", plain, htmlPart);
+    }
+
+    private static MimeBodyPart filePart(OutgoingFile f) throws Exception {
+        MimeBodyPart part = new MimeBodyPart();
+        part.setDataHandler(new DataHandler(new ByteArrayDataSource(f.data(), f.mimeType())));
+        part.setFileName(safeFileName(f.filename()));
+        part.setDisposition(Part.ATTACHMENT);
+        return part;
+    }
+
+    /** No folders, no line breaks: just a file name. */
+    static String safeFileName(String name) {
+        String n = oneLine(name).replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_");
+        while (n.startsWith(".")) n = n.substring(1);
+        return n.isBlank() ? "attachment" : n;
     }
 
     private static InternetAddress[] addresses(List<String> list) throws Exception {

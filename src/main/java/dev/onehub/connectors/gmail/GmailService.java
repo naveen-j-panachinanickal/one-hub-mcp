@@ -1,5 +1,7 @@
 package dev.onehub.connectors.gmail;
 
+import com.fasterxml.jackson.annotation.JsonPropertyDescription;
+import com.google.api.client.http.ByteArrayContent;
 import com.google.api.services.gmail.Gmail;
 import com.google.api.services.gmail.model.Draft;
 import com.google.api.services.gmail.model.Label;
@@ -11,7 +13,9 @@ import com.google.api.services.gmail.model.Profile;
 import com.google.api.services.gmail.model.Thread;
 import dev.onehub.connectors.gmail.GmailAccounts.Account;
 import dev.onehub.connectors.gmail.GmailAccounts.Located;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -39,7 +43,30 @@ public class GmailService {
 
     /** Outgoing email as Claude describes it, before an account is chosen. */
     public record Draftable(List<String> to, String subject, String body, String html, List<String> cc,
-                            List<String> bcc, String replyToMessageId, String account) {}
+                            List<String> bcc, String replyToMessageId, String account,
+                            List<EmailAttachment> attachFromEmails, List<NewFile> attachFiles) {}
+
+    /** An attachment already in a linked mailbox, to attach again (from any linked account). */
+    public record EmailAttachment(
+            @JsonPropertyDescription("Id of the message that has the file") String messageId,
+            @JsonPropertyDescription("The file's name (e.g. invoice.pdf) or part id, as gmail_read_message lists it")
+            String attachment,
+            @JsonPropertyDescription("Account holding that message (name or email). Found automatically if left out")
+            String account) {}
+
+    /** A new file made by Claude: give text for text files, or base64 for anything else. */
+    public record NewFile(
+            @JsonPropertyDescription("File name with extension, e.g. summary.csv") String filename,
+            @JsonPropertyDescription("Plain text content (for txt, csv, md, html, json...). Use this or base64")
+            String text,
+            @JsonPropertyDescription("Base64-encoded content for binary files. Use this or text") String base64,
+            @JsonPropertyDescription("MIME type, e.g. text/csv. Guessed from the file name if left out")
+            String mimeType) {}
+
+    /** Gmail's limit for a whole email. */
+    static final long MAX_EMAIL_BYTES = 25L * 1024 * 1024;
+    /** Above this, the email goes through Gmail's upload endpoint instead of the JSON body. */
+    static final int MAX_INLINE_BYTES = 4 * 1024 * 1024;
 
     public List<Account> accounts() {
         return accounts.all();
@@ -154,19 +181,51 @@ public class GmailService {
     }
 
     public Located<Draft> createDraft(Draftable email) throws Exception {
-        Located<Message> c = compose(email);
-        Draft d = accounts.gmail(c.account()).users().drafts()
-                .create("me", new Draft().setMessage(c.value())).execute();
-        return new Located<>(c.account(), d);
+        Composed c = compose(email);
+        Gmail.Users.Drafts drafts = accounts.gmail(c.from()).users().drafts();
+        Draft d = c.small()
+                ? drafts.create("me", new Draft().setMessage(c.rawMessage())).execute()
+                : directUpload(drafts.create("me", new Draft().setMessage(c.uploadMetadata()), c.upload())).execute();
+        return new Located<>(c.from(), d);
     }
 
     public Located<Message> send(Draftable email) throws Exception {
-        Located<Message> c = compose(email);
-        return new Located<>(c.account(), accounts.gmail(c.account()).users().messages().send("me", c.value()).execute());
+        Composed c = compose(email);
+        Gmail.Users.Messages messages = accounts.gmail(c.from()).users().messages();
+        Message sent = c.small()
+                ? messages.send("me", c.rawMessage()).execute()
+                : directUpload(messages.send("me", c.uploadMetadata(), c.upload())).execute();
+        return new Located<>(c.from(), sent);
+    }
+
+    /** One request carrying both metadata and the email, instead of a multi-step resumable upload. */
+    private static <T extends com.google.api.client.googleapis.services.AbstractGoogleClientRequest<?>> T directUpload(T req) {
+        req.getMediaHttpUploader().setDirectUploadEnabled(true);
+        return req;
+    }
+
+    /** A ready-to-send email: who sends it, which thread it joins, and its MIME bytes. */
+    private record Composed(Account from, String threadId, byte[] mime) {
+        boolean small() {
+            return mime.length <= MAX_INLINE_BYTES;
+        }
+
+        Message rawMessage() {
+            return new Message().setThreadId(threadId)
+                    .setRaw(Base64.getUrlEncoder().withoutPadding().encodeToString(mime));
+        }
+
+        Message uploadMetadata() {
+            return new Message().setThreadId(threadId);
+        }
+
+        ByteArrayContent upload() {
+            return new ByteArrayContent("message/rfc822", mime);
+        }
     }
 
     /** Picks the sending account (the replied-to message's account for replies) and builds the MIME message. */
-    private Located<Message> compose(Draftable e) throws Exception {
+    private Composed compose(Draftable e) throws Exception {
         if (e.to() == null || e.to().isEmpty()) throw new IllegalArgumentException("At least one recipient is required.");
         if (isBlank(e.body()) && isBlank(e.html())) throw new IllegalArgumentException("Give a body, an html body, or both.");
         Account from;
@@ -182,9 +241,51 @@ public class GmailService {
         } else {
             from = accounts.one(e.account());
         }
-        String raw = MailText.buildRaw(new MailText.Outgoing(
-                e.to(), e.cc(), e.bcc(), e.subject(), e.body(), e.html(), inReplyTo, references));
-        return new Located<>(from, new Message().setRaw(raw).setThreadId(threadId));
+        byte[] mime = MailText.buildMime(new MailText.Outgoing(
+                e.to(), e.cc(), e.bcc(), e.subject(), e.body(), e.html(), inReplyTo, references, files(e)));
+        if (mime.length > MAX_EMAIL_BYTES) {
+            throw new IllegalArgumentException("The email would be " + Attachments.humanSize(mime.length)
+                    + ", over Gmail's 25 MB limit. Attach fewer or smaller files.");
+        }
+        return new Composed(from, threadId, mime);
+    }
+
+    /** Collects the files to attach: from linked mailboxes (any account) and new files from Claude. */
+    private List<MailText.OutgoingFile> files(Draftable e) throws Exception {
+        List<MailText.OutgoingFile> out = new ArrayList<>();
+        if (e.attachFromEmails() != null) {
+            for (EmailAttachment ref : e.attachFromEmails()) {
+                AttachmentReader.File f = attachment(ref.messageId(), ref.attachment(), ref.account()).value();
+                out.add(new MailText.OutgoingFile(f.filename(), f.mimeType(), f.data()));
+            }
+        }
+        if (e.attachFiles() != null) {
+            for (NewFile f : e.attachFiles()) out.add(newFile(f));
+        }
+        return out;
+    }
+
+    /** Accepts standard or URL-safe base64, with or without line breaks; rejects anything else. */
+    private static byte[] decodeBase64(String s) {
+        String clean = s.replaceAll("\\s+", "").replace('-', '+').replace('_', '/');
+        return Base64.getDecoder().decode(clean);
+    }
+
+    static MailText.OutgoingFile newFile(NewFile f) {
+        if (isBlank(f.filename())) throw new IllegalArgumentException("Every new file needs a filename.");
+        boolean hasText = f.text() != null, hasBase64 = !isBlank(f.base64());
+        if (hasText == hasBase64) {
+            throw new IllegalArgumentException("File " + f.filename() + ": give either text or base64, not both or neither.");
+        }
+        byte[] data;
+        try {
+            data = hasText ? f.text().getBytes(StandardCharsets.UTF_8) : decodeBase64(f.base64());
+        } catch (IllegalArgumentException bad) {
+            throw new IllegalArgumentException("File " + f.filename() + ": base64 content is not valid base64.");
+        }
+        String mime = isBlank(f.mimeType()) ? Attachments.mimeType(null, f.filename()) : f.mimeType().trim();
+        if (hasText && mime.startsWith("text/") && !mime.contains("charset")) mime += "; charset=UTF-8";
+        return new MailText.OutgoingFile(f.filename(), mime, data);
     }
 
     private static boolean isBlank(String s) {
