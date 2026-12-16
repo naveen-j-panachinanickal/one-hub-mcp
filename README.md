@@ -52,10 +52,15 @@ src/main/java/dev/onehub/
 │   ├── HubTools.java             hub_status tool: which apps are ready
 │   └── gmail/
 │       ├── GmailAuth.java        Google sign-in and token storage
+│       ├── GmailAccounts.java    Picks which linked account a call uses
 │       ├── GmailConnector.java   Gmail's status for hub_status
-│       ├── GmailReadTools.java   search, read message/thread, labels, profile
-│       ├── GmailWriteTools.java  change labels, draft, send
-│       └── MailText.java         Email body parsing and building
+│       ├── GmailService.java     All Gmail logic (the tools below only call this)
+│       ├── GmailReadTools.java   MCP tools: search, read, attachments, labels, profile
+│       ├── GmailWriteTools.java  MCP tools: labels, draft, send, trash
+│       ├── GmailFormat.java      Turns messages into the text Claude reads
+│       ├── Attachments.java      Finds attachments in a message by name or part id
+│       ├── AttachmentReader.java Shows an attachment as text, image or PDF text
+│       └── MailText.java         Email body parsing and building (HTML, files)
 └── security/                     Only used in HTTP mode
     ├── OAuthController.java      OAuth endpoints Claude calls
     ├── OwnerOAuthService.java    Codes, tokens, PKCE, password check
@@ -70,11 +75,19 @@ src/main/java/dev/onehub/
 | `hub_status` | Shows which apps are linked |
 | `gmail_get_profile` | Linked address and totals |
 | `gmail_search_messages` | Gmail search syntax, e.g. `is:unread newer_than:2d` |
-| `gmail_read_message` / `gmail_read_thread` | Full text of a message or conversation |
+| `gmail_read_message` / `gmail_read_thread` | Full text of a message or conversation, with its attachments listed. `format=html` returns the original HTML |
+| `gmail_get_attachment` | Opens one attachment: PDFs and text files as text, images as pictures Claude can see |
 | `gmail_list_labels` | Labels and their ids |
 | `gmail_modify_labels` | Archive, mark read, star, label |
 | `gmail_create_draft` | Save a draft (can reply inside a thread) |
 | `gmail_send_message` | Send now. Marked destructive, so Claude asks you first |
+| `gmail_trash_message` / `gmail_trash_thread` | Move to Trash (restorable for 30 days). The hub never deletes permanently |
+| `gmail_untrash_message` / `gmail_untrash_thread` | Bring back from Trash |
+
+Drafts and sent emails can have an `html` body (sent with a plain-text copy for simple mail apps)
+and attachments: `attachFromEmails` re-attaches files already in any linked mailbox (for example a
+bill from your personal account sent from your work account), and `attachFiles` adds new files
+Claude makes, as text or base64. Gmail's 25 MB limit applies.
 | `gmail_list_accounts` | Every linked Gmail account, by name and address |
 
 ### Several Gmail accounts in one hub
@@ -190,7 +203,8 @@ address use a named Cloudflare tunnel, an ngrok static domain, or deploy to a se
 
 1. Create a package `dev.onehub.connectors.<app>`.
 2. Add a `@Component` that implements `Connector` (so `hub_status` can report it).
-3. Add a `@Component` with `@McpTool` methods named `<app>_<action>`.
+3. Put the app's logic in a plain `@Service` class, then add a `@Component` with thin `@McpTool`
+   methods named `<app>_<action>` that call it (see `GmailService` and `GmailReadTools`).
 4. Rebuild. Spring finds the new tools on its own.
 
 All apps share one server, one sign-in and the `~/.one-hub` folder, so Claude can, for example,
@@ -204,5 +218,6 @@ To disconnect, delete `gmail-tokens/` and remove "One Hub" at <https://myaccount
 
 ## Tests
 
-`./mvnw test` (Windows: `.\mvnw.cmd test`) runs unit tests for email building (including a check that a subject line can't sneak
-in extra recipients).
+`./mvnw test` (Windows: `.\mvnw.cmd test`) runs the unit tests: email building (including a check that a
+subject line can't sneak in extra recipients), attachments, HTML, and `GmailService` against a fake Gmail
+API (`FakeGmail`), which checks things like "trash never sends a permanent delete".
