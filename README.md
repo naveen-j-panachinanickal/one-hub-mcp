@@ -235,11 +235,13 @@ the signed-in user, never by anything Claude sends.
 ```
 
 - **Owner:** set `ONEHUB_OWNER_EMAIL` to your main Gmail. Accounts linked with `link-gmail` stay yours.
-- **Add a friend:** on the dashboard (People card) or ask Claude to `hub_add_user`. Send them the
-  dashboard link and the connector URL.
-- **Google test users:** while the Google app is in Testing, add each address that signs in or gets
-  linked under Google Auth Platform → Audience → Test users (up to 100). Links expire every 7 days;
-  re-link from the dashboard or by asking Claude.
+- **Share with a friend:** set a **hub password** on the dashboard (People card) or with
+  `hub_set_password`, then send them the connector URL and that password. When they connect, they type
+  the password once and sign in with Google; their Google address becomes their own hub account.
+  Or add their address on the dashboard (`hub_add_user`) and they need no password.
+- **Google:** while the Google app is in Testing, only addresses on its test-user list can sign in or be
+  linked, and links expire every 7 days. Publishing the app (In production, unverified) lifts both; people
+  then see Google's "unverified app" warning once, and Google allows 100 users in total.
 - **Remove:** deletes that person's saved Google sign-ins from the hub and signs them out.
 - Be upfront with friends: whoever runs the server can technically reach the tokens stored on it.
 

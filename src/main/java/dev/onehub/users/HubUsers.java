@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -21,8 +22,10 @@ import tools.jackson.databind.json.JsonMapper;
  * Who may use this hub. A hub account is a person's main Gmail address: they
  * prove it by signing in with Google, so the hub keeps no passwords.
  *
- * <p>The owner is ONEHUB_OWNER_EMAIL. The owner adds other people by their main
- * Gmail address; the list is kept in {@code ~/.one-hub/users.json}.
+ * <p>The owner is ONEHUB_OWNER_EMAIL. Others get in two ways: the owner adds
+ * their address, or they type the shared hub password the owner set, once, when
+ * they first sign in; their Google address is then added for them. The list and
+ * a hash of the hub password are kept in {@code ~/.one-hub/users.json}.
  */
 @Service
 @Profile("!stdio")
@@ -31,7 +34,13 @@ public class HubUsers {
     public record User(String email, boolean owner, long added) {}
 
     record Member(long added) {}
-    record Store(Map<String, Member> members) {}
+    /** The shared hub password, as a salted slow hash. */
+    record JoinPassword(String salt, String hash) {}
+    record Store(Map<String, Member> members, JoinPassword join) {}
+
+    static final int MIN_PASSWORD = 10;
+    private static final int ITERATIONS = 120_000;
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
 
     /** Told when a user is removed, so each app can forget what it cached for them. */
     public interface RemovalListener {
@@ -42,7 +51,9 @@ public class HubUsers {
     private final Path file;
     private final String owner;
     private final JsonMapper json;
-    private final Store store;
+    private Store store;
+    private int failures;
+    private long lockedUntil;
     private final ObjectProvider<RemovalListener> listeners;
 
     @Autowired
@@ -61,7 +72,8 @@ public class HubUsers {
         this.file = home.resolve("users.json");
         Store loaded = Files.exists(file) ? json.readValue(file.toFile(), Store.class) : null;
         // users.json from the password version has no "members": start a fresh list.
-        this.store = new Store(new ConcurrentHashMap<>(loaded == null || loaded.members() == null ? Map.of() : loaded.members()));
+        this.store = new Store(new ConcurrentHashMap<>(loaded == null || loaded.members() == null ? Map.of() : loaded.members()),
+                loaded == null ? null : loaded.join());
     }
 
     public String owner() {
@@ -107,6 +119,61 @@ public class HubUsers {
         listeners.orderedStream().forEach(l -> l.userRemoved(email));
         deleteTree(Hub.userHome(home, email));
         return true;
+    }
+
+    // ---- the shared hub password ----
+
+    /** True once the owner has set a hub password that lets new people join. */
+    public boolean joinOpen() {
+        return store.join() != null;
+    }
+
+    /** Sets (or, with null/blank, turns off) the password friends type to join. */
+    public synchronized void setJoinPassword(String password) {
+        if (password == null || password.isBlank()) {
+            store = new Store(store.members(), null);
+        } else {
+            if (password.length() < MIN_PASSWORD) {
+                throw new IllegalArgumentException("Use a hub password of at least " + MIN_PASSWORD + " characters.");
+            }
+            byte[] salt = new byte[16];
+            RANDOM.nextBytes(salt);
+            store = new Store(store.members(), new JoinPassword(b64(salt), b64(pbkdf2(password, salt))));
+        }
+        save();
+    }
+
+    /**
+     * Checks the shared hub password. Five wrong tries lock it for a minute, so it
+     * can't be guessed quickly.
+     */
+    public synchronized boolean checkJoinPassword(String password) {
+        if (System.currentTimeMillis() < lockedUntil) {
+            throw new IllegalStateException("Too many wrong passwords. Wait a minute and try again.");
+        }
+        JoinPassword j = store.join();
+        boolean ok = j != null && password != null && java.security.MessageDigest.isEqual(
+                pbkdf2(password, Base64.getUrlDecoder().decode(j.salt())), Base64.getUrlDecoder().decode(j.hash()));
+        if (ok) {
+            failures = 0;
+        } else if (++failures >= 5) {
+            lockedUntil = System.currentTimeMillis() + 60_000;
+            failures = 0;
+        }
+        return ok;
+    }
+
+    static byte[] pbkdf2(String password, byte[] salt) {
+        try {
+            var spec = new javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt, ITERATIONS, 256);
+            return javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String b64(byte[] b) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
     }
 
     private static void deleteTree(Path dir) throws Exception {
