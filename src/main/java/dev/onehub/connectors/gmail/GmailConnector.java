@@ -41,6 +41,17 @@ public class GmailConnector implements Connector {
     }
 
     @Override
+    public List<String> permissions() {
+        List<String> out = new ArrayList<>(List.of("Search and read mail and attachments in your linked mailboxes",
+                "See your labels"));
+        if (!users.readOnly()) {
+            out.addAll(List.of("Write drafts and send mail (Claude shows you the mail first)", "Add and remove labels",
+                    "Move mail to the trash and back (never deletes it for good)"));
+        }
+        return out;
+    }
+
+    @Override
     public Status status(String user) {
         List<Account> all;
         try {
