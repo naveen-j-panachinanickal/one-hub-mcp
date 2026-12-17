@@ -89,6 +89,14 @@ public class WebSessions implements HubUsers.RemovalListener {
         return MessageDigest.isEqual(s.csrf().getBytes(StandardCharsets.UTF_8), csrf.getBytes(StandardCharsets.UTF_8)) ? s : null;
     }
 
+    /** Header the web app sends its CSRF token in, on every API call that changes something. */
+    public static final String CSRF_HEADER = "X-CSRF-Token";
+
+    /** The session for a JSON API call; changes (anything but GET) must also carry the CSRF header. */
+    public Session forApi(HttpServletRequest req) {
+        return "GET".equals(req.getMethod()) ? current(req) : forPost(req, req.getHeader(CSRF_HEADER));
+    }
+
     /** A one-line message to show on the next dashboard page this browser loads. */
     public void notice(HttpServletRequest req, String text) {
         String id = cookieValue(req);
