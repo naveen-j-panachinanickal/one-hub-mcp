@@ -1,13 +1,17 @@
 import Link from "next/link";
-import { Logo } from "@/components/Logo";
+import { Footer } from "@/components/Footer";
 
 export default function Home() {
   return (
     <>
       <section className="hero">
-        <Logo size={64} />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.png" width={96} height={96} alt="OneFromMany logo" style={{ borderRadius: 22 }} />
         <h1>One For Many</h1>
-        <p>One Claude connector for all your accounts. Link your work, personal and finance Gmail once, then just ask Claude.</p>
+        <p>
+          One Claude connector for all your accounts. Link your work, personal and finance Gmail once, then just ask
+          Claude. Its Google sign-in appears as <b>OneFromMany</b>.
+        </p>
         <p style={{ marginTop: 28 }}>
           <Link className="btn primary" href="/dashboard">
             Open your dashboard
@@ -24,10 +28,11 @@ export default function Home() {
           <p>Claude shows you a mail before sending, and nothing is ever deleted for good.</p>
         </div>
         <div className="card">
-          <h3>Yours</h3>
-          <p>Runs on your own server. Your sign-ins never leave it.</p>
+          <h3>Private</h3>
+          <p>A personal project for its owner and invited friends. Your mail and sign-ins stay on its own server.</p>
         </div>
       </section>
+      <Footer />
     </>
   );
 }

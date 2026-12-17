@@ -122,3 +122,12 @@ main.wrap > h1 { font-size: 1.5rem; margin: 0 0 4px; }
 .features .card { margin: 0; }
 .features h3 { margin: 0 0 4px; font-size: 1rem; }
 .features p { margin: 0; color: var(--muted); font-size: .925rem; }
+
+/* ---- footer and text pages ---- */
+.foot { display: flex; gap: 18px; justify-content: center; padding: 24px 20px 40px; font-size: .9rem; }
+.foot a { color: var(--muted); text-decoration: none; }
+.foot a:hover { color: var(--ink); }
+.doc { max-width: 720px; }
+.doc h1 { font-size: 1.8rem; margin-bottom: 0; }
+.doc h2 { font-size: 1.15rem; margin-top: 28px; }
+.doc li { margin: 6px 0; }
