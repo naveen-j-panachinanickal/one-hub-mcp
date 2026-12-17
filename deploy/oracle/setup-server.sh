@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One Hub: set up a fresh Ubuntu server (Oracle Cloud Always Free, ARM or AMD).
 # Run on the server as the default "ubuntu" user, from the folder holding one-hub.jar:
-#   sudo ONEHUB_PASSWORD='...' ONEHUB_HOST='1-2-3-4.sslip.io' bash setup-server.sh
+#   sudo ONEHUB_OWNER_EMAIL='you@gmail.com' ONEHUB_HOST='1-2-3-4.sslip.io' bash setup-server.sh
 # What it does:
 #   1. Installs Java 21 and Caddy (Caddy gets a free HTTPS certificate automatically).
 #   2. Opens ports 80/443 in the server's own firewall (Oracle images block them by default).
@@ -9,8 +9,11 @@
 # Safe to run again: it only updates what changed.
 set -euo pipefail
 
-: "${ONEHUB_PASSWORD:?set ONEHUB_PASSWORD (12+ characters)}"
+: "${ONEHUB_OWNER_EMAIL:?set ONEHUB_OWNER_EMAIL to your main Gmail (you sign in with Google using it)}"
 : "${ONEHUB_HOST:?set ONEHUB_HOST, e.g. 1-2-3-4.sslip.io}"
+# Kept from the password version so old data can be found; harmless if unset.
+OLD_ENV=$(cat /etc/one-hub.env 2>/dev/null || true)
+ONEHUB_ADMIN_USER=$(printf '%s\n' "$OLD_ENV" | sed -n 's/^ONEHUB_ADMIN_USER=//p')
 JAR_SRC="${JAR_SRC:-./one-hub.jar}"
 APP_DIR=/opt/one-hub
 DATA_DIR=/var/lib/one-hub          # ONEHUB_HOME: Google client, Gmail token, OAuth store
@@ -49,12 +52,14 @@ install -d -m 755 "$APP_DIR"
 install -m 644 "$JAR_SRC" "$APP_DIR/one-hub.jar"
 # Secrets copied up from the PC (see push-secrets.ps1), if present beside this script
 if [ -f ./google-credentials.json ]; then install -o onehub -g onehub -m 600 ./google-credentials.json "$DATA_DIR/"; fi
+if [ -f ./google-web-credentials.json ]; then install -o onehub -g onehub -m 600 ./google-web-credentials.json "$DATA_DIR/"; fi
 if [ -d ./gmail-tokens ]; then rm -rf "$DATA_DIR/gmail-tokens"; cp -r ./gmail-tokens "$DATA_DIR/"; chown -R onehub:onehub "$DATA_DIR/gmail-tokens"; chmod -R go-rwx "$DATA_DIR/gmail-tokens"; fi
 
 umask 077
 cat > /etc/one-hub.env <<ENV
 ONEHUB_HOME=$DATA_DIR
-ONEHUB_PASSWORD=$ONEHUB_PASSWORD
+ONEHUB_OWNER_EMAIL=$ONEHUB_OWNER_EMAIL
+ONEHUB_ADMIN_USER=${ONEHUB_ADMIN_USER:-admin}
 ONEHUB_PUBLIC_URL=https://$ONEHUB_HOST
 ENV
 umask 022
@@ -95,7 +100,7 @@ systemctl reload caddy || systemctl restart caddy
 echo "== Done. Waiting for One Hub to answer..."
 for i in $(seq 1 60); do
   if curl -fsS -o /dev/null "http://127.0.0.1:8787/.well-known/oauth-authorization-server"; then
-    echo "One Hub is up. Connector URL: https://$ONEHUB_HOST/mcp"; exit 0; fi
+    echo "One Hub is up. Connector URL: https://$ONEHUB_HOST/mcp  Dashboard: https://$ONEHUB_HOST/dashboard"; exit 0; fi
   sleep 2
 done
 echo "One Hub did not start in time. Check: sudo journalctl -u one-hub -n 80"; exit 1

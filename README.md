@@ -32,7 +32,7 @@ There are two separate sign-ins, and it helps to keep them apart:
 | Sign-in | Who signs in | Where | Why |
 | --- | --- | --- | --- |
 | Google | You, once | `link-gmail` command | Lets the hub read and send your Gmail |
-| Hub password | You, when adding the connector | Page shown by the hub | Proves to the hub that Claude is acting for you (only needed for claude.ai) |
+| Google, again, for the hub | Each person, when adding the connector or opening the dashboard | "Continue with Google" on the hub's page | Proves to the hub who Claude is acting for: your main Gmail address is your hub account (HTTP mode only) |
 
 The hub can run in two modes:
 
@@ -46,14 +46,30 @@ The hub can run in two modes:
 ```
 src/main/java/dev/onehub/
 ├── OneHubApplication.java        Starts the app (or runs `link-gmail`)
-├── HubProperties.java            Settings (password, public URL, read-only)
+├── HubProperties.java            Settings (owner email, public URL, read-only)
+├── users/
+│   ├── HubUsers.java             Who may use the hub: the owner and the addresses they added
+│   ├── Callers.java              "Which user is calling this tool?"
+│   └── HubAdminTools.java        Owner-only tools: add, list, remove people
+├── google/
+│   └── GoogleWeb.java            Every "go to Google and back" on the web (sign-in, linking)
+├── web/                          Only used in HTTP mode
+│   ├── HubSignIn.java            "Sign in with Google" for the dashboard and Claude
+│   ├── DashboardController.java  /dashboard pages
+│   ├── WebSessions.java          Dashboard sign-in cookie and CSRF tokens
+│   └── Html.java                 Shared page frame and style
 ├── connectors/
 │   ├── Connector.java            What every app module implements
 │   ├── HubTools.java             hub_status tool: which apps are ready
 │   └── gmail/
-│       ├── GmailAuth.java        Google sign-in and token storage
-│       ├── GmailAccounts.java    Picks which linked account a call uses
-│       ├── GmailConnector.java   Gmail's status for hub_status
+│       ├── GmailAuth.java        Google sign-in and one folder of saved tokens
+│       ├── GmailUsers.java       Each hub user's own token folders, tags and GmailService
+│       ├── GmailAccounts.java    Picks which of a user's mailboxes a call uses (address or tag)
+│       ├── GmailTags.java        Tags per mailbox (primary, work, finance...)
+│       ├── GmailWebLink.java     Link more Gmail via Google sign-in + dashboard buttons
+│       ├── GmailLinkTools.java   MCP tools: link / unlink a mailbox
+│       ├── GmailTagTools.java    MCP tool: set a mailbox's tags
+│       ├── GmailConnector.java   Gmail's status and dashboard card
 │       ├── GmailService.java     All Gmail logic (the tools below only call this)
 │       ├── GmailReadTools.java   MCP tools: search, read, attachments, labels, profile
 │       ├── GmailWriteTools.java  MCP tools: labels, draft, send, trash
@@ -63,16 +79,20 @@ src/main/java/dev/onehub/
 │       └── MailText.java         Email body parsing and building (HTML, files)
 └── security/                     Only used in HTTP mode
     ├── OAuthController.java      OAuth endpoints Claude calls
-    ├── OwnerOAuthService.java    Codes, tokens, PKCE, password check
-    ├── BearerAuthFilter.java     Blocks /mcp without a valid token
-    └── ConsentPage.java          The "type your hub password" page
+    ├── HubOAuthService.java      Codes, tokens (each remembers its user), PKCE
+    ├── BearerAuthFilter.java     Blocks /mcp without a valid token, passes the user on
+    └── ConsentPage.java          The "Continue with Google" page
 ```
 
 ## Gmail tools
 
 | Tool | What it does |
 | --- | --- |
-| `hub_status` | Shows which apps are linked |
+| `hub_status` | Who you're signed in as, and which apps are linked |
+| `gmail_link_account` | Gives you a one-time Google sign-in link to add (or re-link) a mailbox, with tags (HTTP mode) |
+| `gmail_unlink_account` | Removes a linked mailbox from your hub (HTTP mode) |
+| `gmail_set_tags` | Sets a mailbox's tags, e.g. work, finance; `primary` marks the default sender |
+| `hub_add_user` / `hub_list_users` / `hub_remove_user` | Owner only: manage who can use the hub (HTTP mode) |
 | `gmail_get_profile` | Linked address and totals |
 | `gmail_search_messages` | Gmail search syntax, e.g. `is:unread newer_than:2d` |
 | `gmail_read_message` / `gmail_read_thread` | Full text of a message or conversation, with its attachments listed. `format=html` returns the original HTML |
@@ -173,17 +193,18 @@ claude.ai needs a public HTTPS address, so put a tunnel in front of the hub.
 
 1. Start a tunnel to port 8787 and copy its https address, for example:
    `cloudflared tunnel --url http://localhost:8787` → `https://something.trycloudflare.com`
-2. Start the hub with that address and a password only you know (12+ characters):
+2. Set up the Google Web client (above) with `<tunnel address>/hub/google/callback`, then start the hub
+   with that address and your main Gmail:
 
    ```bash
-   ONEHUB_PUBLIC_URL=https://something.trycloudflare.com ONEHUB_PASSWORD='pick-a-long-password' \
+   ONEHUB_PUBLIC_URL=https://something.trycloudflare.com ONEHUB_OWNER_EMAIL=you@gmail.com \
      java -jar target/one-hub.jar
    ```
 
-   PowerShell: `$env:ONEHUB_PUBLIC_URL="https://..."; $env:ONEHUB_PASSWORD="..."; java -jar target/one-hub.jar`
+   PowerShell: `$env:ONEHUB_PUBLIC_URL="https://..."; $env:ONEHUB_OWNER_EMAIL="you@gmail.com"; java -jar target/one-hub.jar`
 3. claude.ai → **Settings → Connectors → Add custom connector**. Name "One Hub", URL
    `https://something.trycloudflare.com/mcp`. Leave the advanced OAuth fields empty.
-4. Click **Connect**. The "Connect to One Hub" page opens. Type your hub password and approve.
+4. Click **Connect**. The "Connect to One Hub" page opens. Click **Continue with Google** and pick your main Gmail.
 
 What happens behind the scenes when you click Connect:
 
@@ -191,7 +212,7 @@ What happens behind the scenes when you click Connect:
 Claude ── POST /mcp ───────────────▶ hub: 401 + "my sign-in info is at /.well-known/..."
 Claude ── GET /.well-known/... ────▶ hub: "register at /register, sign in at /authorize"
 Claude ── POST /register ──────────▶ hub: gives Claude a client id
-You    ── /authorize page ─────────▶ type hub password → hub sends a one-time code to Claude
+You    ── /authorize page ─────────▶ sign in with Google → hub sends a one-time code to Claude
 Claude ── POST /token (code+PKCE) ─▶ hub: access token (1 hour) + refresh token (30 days)
 Claude ── POST /mcp + token ───────▶ hub runs your tools
 ```
@@ -199,13 +220,67 @@ Claude ── POST /mcp + token ───────▶ hub runs your tools
 Quick tunnel addresses change on every run, and then you'd re-add the connector. For a fixed
 address use a named Cloudflare tunnel, an ngrok static domain, or deploy to a server.
 
+## Sharing the hub with friends (several users)
+
+One server can serve several people. Your hub account is your **main Gmail address**: you sign in
+with Google, and the hub keeps no passwords. Your other Gmail accounts are linked under it, and you
+only ever see your own: every token on the hub remembers whose it is, and tools look up mailboxes by
+the signed-in user, never by anything Claude sends.
+
+```
+ owner ──"add ravi@gmail.com"──▶ hub (allowed list)
+ ravi  ── adds <hub>/mcp in claude.ai ──▶ "Continue with Google" as ravi@gmail.com
+          (the same step links that Gmail as his primary mailbox)
+ ravi  ──"link another Gmail, tag it work"──▶ Google sign-in ──▶ token saved in users/ravi_at_gmail.com/
+```
+
+- **Owner:** set `ONEHUB_OWNER_EMAIL` to your main Gmail. Accounts linked with `link-gmail` stay yours.
+- **Share with a friend:** set a **hub password** on the dashboard (People card) or with
+  `hub_set_password`, then send them the connector URL and that password. When they connect, they type
+  the password once and sign in with Google; their Google address becomes their own hub account.
+  Or add their address on the dashboard (`hub_add_user`) and they need no password.
+- **Google:** while the Google app is in Testing, only addresses on its test-user list can sign in or be
+  linked, and links expire every 7 days. Publishing the app (In production, unverified) lifts both; people
+  then see Google's "unverified app" warning once, and Google allows 100 users in total.
+- **Remove:** deletes that person's saved Google sign-ins from the hub and signs them out.
+- Be upfront with friends: whoever runs the server can technically reach the tokens stored on it.
+
+### Tags
+
+Each mailbox can have tags, short words like `primary`, `work`, `job`, `finance`. Say "send from
+work" or "search finance mail" and Claude passes the tag as `account`. A tag on several mailboxes
+searches all of them, but sending needs one. Exactly one mailbox is `primary`: it sends when you
+don't say which. Your main Gmail becomes primary when it's linked first. Edit tags on the dashboard
+or with `gmail_set_tags`. Mailboxes linked with `link-gmail <name>` show that name as a tag until
+you tag them.
+
+### The dashboard
+
+Open `https://<your hub>/dashboard` (the bare address redirects there) and sign in with Google. You'll
+see each mailbox with its health and tags, with **Save tags**, **Re-link**, **Unlink** and **Link
+another Gmail**; the steps to add the connector in Claude; and, for the owner, the people on the hub.
+
+### Google "Web application" client
+
+Signing in and linking on the hub's web pages use a second Google OAuth client:
+
+1. Google Cloud → Google Auth Platform → **Clients → Create client → Web application**.
+2. **Authorized redirect URIs:** `https://<your hub>/hub/google/callback`
+   (for example `https://140-245-212-85.sslip.io/hub/google/callback`).
+3. Download the JSON and save it as `~/.one-hub/google-web-credentials.json` on the PC you deploy
+   from (the deploy script copies it), or directly in the server's `ONEHUB_HOME`.
+
 ## Adding the next app
 
 1. Create a package `dev.onehub.connectors.<app>`.
 2. Add a `@Component` that implements `Connector` (so `hub_status` can report it).
-3. Put the app's logic in a plain `@Service` class, then add a `@Component` with thin `@McpTool`
+3. Put the app's logic in a plain class, then add a `@Component` with thin `@McpTool`
    methods named `<app>_<action>` that call it (see `GmailService` and `GmailReadTools`).
-4. Rebuild. Spring finds the new tools on its own.
+4. Every tool takes `McpTransportContext ctx` as its first parameter (Spring AI fills it in; it's not
+   shown to Claude). Ask `Callers.user(ctx)` who is calling, and keep that user's secrets under
+   `Hub.userHome(home, user)`, so users stay apart and removing a user removes their data.
+5. Optionally override `Connector.dashboardHtml` to give the app a card on the dashboard.
+6. Rebuild. Spring finds the new tools on its own.
 
 All apps share one server, one sign-in and the `~/.one-hub` folder, so Claude can, for example,
 read a ticket email with `gmail_read_message` and pass the PNR straight to a railway tool.
@@ -213,11 +288,16 @@ read a ticket email with `gmail_read_message` and pass the PNR straight to a rai
 ## Secrets and disconnecting
 
 Everything secret lives in `~/.one-hub/` (change it with `ONEHUB_HOME`):
-`google-credentials.json`, `gmail-tokens/`, `oauth-store.json`. Never commit or share them.
+`google-credentials.json`, `google-web-credentials.json`, `gmail-tokens/` (the owner's, from
+`link-gmail`), `users/<email>/` (each person's web-linked tokens and tags), `users.json` (who may
+use the hub) and `oauth-store.json` (token hashes). Never commit or share them.
 To disconnect, delete `gmail-tokens/` and remove "One Hub" at <https://myaccount.google.com/permissions>.
 
 ## Tests
 
 `./mvnw test` (Windows: `.\mvnw.cmd test`) runs the unit tests: email building (including a check that a
 subject line can't sneak in extra recipients), attachments, HTML, and `GmailService` against a fake Gmail
-API (`FakeGmail`), which checks things like "trash never sends a permanent delete".
+API (`FakeGmail`), which checks things like "trash never sends a permanent delete". `GmailUsersTest`,
+`GmailAccountsTest`, `HubUsersTest` and `HubOAuthServiceTest` check that users can't see, pick or unlink
+each other's mailboxes, how tags pick mailboxes, that only allowed addresses get in, and that removed
+users' tokens stop working.

@@ -1,6 +1,7 @@
 package dev.onehub.security;
 
 import dev.onehub.HubProperties;
+import dev.onehub.users.HubUsers;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -19,17 +20,19 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * A minimal single-owner OAuth 2.1 authorization server.
+ * A minimal OAuth 2.1 authorization server for the hub's users.
  *
  * <p>When you add the hub as a custom connector, Claude registers itself here
  * (Dynamic Client Registration), sends you to /authorize, and gets a code back
- * once you type the hub password. Codes need PKCE (S256). Access tokens last an
- * hour; refresh tokens last 30 days and work once each (rotation). Only hashes
- * of tokens are stored, in ~/.one-hub/oauth-store.json.
+ * once you sign in with Google. Codes need PKCE (S256). Access tokens
+ * last an hour; refresh tokens last 30 days and work once each (rotation). Every
+ * token remembers which hub user it belongs to, which is how tool calls know
+ * whose mailboxes to use. Only hashes of tokens are stored, in
+ * ~/.one-hub/oauth-store.json.
  */
 @Service
 @Profile("!stdio")
-public class OwnerOAuthService {
+public class HubOAuthService implements HubUsers.RemovalListener {
 
     static final long ACCESS_TTL_S = 3600;
     static final long REFRESH_TTL_S = 30L * 24 * 3600;
@@ -37,9 +40,11 @@ public class OwnerOAuthService {
     static final long PENDING_TTL_S = 600;
 
     public record Client(String clientId, String clientName, List<String> redirectUris, long issuedAt) {}
-    public record StoredToken(String clientId, String scope, long expiresAt) {}
+    /** {@code user} is null in tokens saved before multi-user support: those belong to the owner. */
+    public record StoredToken(String clientId, String scope, long expiresAt, String user) {}
     public record Store(Map<String, Client> clients, Map<String, StoredToken> access, Map<String, StoredToken> refresh) {}
-    public record AuthRequest(Client client, String redirectUri, String state, String codeChallenge, String scope, long created) {}
+    public record AuthRequest(Client client, String redirectUri, String state, String codeChallenge, String scope,
+                              long created, String user) {}
     public record Tokens(String accessToken, String refreshToken, long expiresIn, String scope) {}
 
     public static class OAuthException extends RuntimeException {
@@ -52,22 +57,15 @@ public class OwnerOAuthService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private final byte[] passwordHash;
+    private final HubUsers users;
     private final Path file;
     private final JsonMapper json;
     private final Store store;
     private final Map<String, AuthRequest> pending = new ConcurrentHashMap<>();
     private final Map<String, AuthRequest> codes = new ConcurrentHashMap<>();
-    private int failedLogins;
-    private long lockedUntil;
 
-    public OwnerOAuthService(HubProperties props, JsonMapper json) throws Exception {
-        String pw = props.password() == null ? "" : props.password();
-        if (pw.length() < 12) {
-            throw new IllegalStateException(
-                    "Set ONEHUB_PASSWORD to a password of at least 12 characters before starting HTTP mode.");
-        }
-        this.passwordHash = sha256(pw);
+    public HubOAuthService(HubProperties props, HubUsers users, JsonMapper json) throws Exception {
+        this.users = users;
         this.json = json;
         this.file = props.homePath().resolve("oauth-store.json");
         this.store = Files.exists(file)
@@ -129,25 +127,20 @@ public class OwnerOAuthService {
         pending.remove(requestId);
     }
 
-    /** Checks the hub password. Returns a code, or throws with a message for the consent page. */
-    public synchronized String approve(String requestId, String password) {
+    /**
+     * Finishes a sign-in once Google has confirmed who the person is. Returns a
+     * code for Claude, or throws if that address may not use the hub.
+     */
+    public synchronized String approveFor(String requestId, String email) {
         AuthRequest r = pending(requestId);
         if (r == null) throw new OAuthException("expired", "This sign-in request expired. Start again from Claude.");
-        if (System.currentTimeMillis() < lockedUntil) {
-            throw new OAuthException("locked", "Too many wrong passwords. Wait a minute and try again.");
+        if (!users.exists(email)) {
+            throw new OAuthException("access_denied", email + " isn't on this hub. Ask the hub's owner to add you.");
         }
-        if (!MessageDigest.isEqual(sha256(password == null ? "" : password), passwordHash)) {
-            if (++failedLogins >= 5) {
-                lockedUntil = System.currentTimeMillis() + 60_000;
-                failedLogins = 0;
-            }
-            throw new OAuthException("wrong_password", "Wrong hub password.");
-        }
-        failedLogins = 0;
         pending.remove(requestId);
         String code = randomToken();
         codes.put(code, new AuthRequest(r.client(), r.redirectUri(), r.state(), r.codeChallenge(), r.scope(),
-                Instant.now().getEpochSecond()));
+                Instant.now().getEpochSecond(), email));
         return code;
     }
 
@@ -165,17 +158,18 @@ public class OwnerOAuthService {
         if (verifier == null || !pkceChallenge(verifier).equals(r.codeChallenge())) {
             throw new OAuthException("invalid_grant", "PKCE verification failed");
         }
-        return issue(clientId, r.scope());
+        return issue(clientId, r.scope(), r.user());
     }
 
     public synchronized Tokens refresh(String clientId, String refreshToken) {
         String h = hashHex(refreshToken);
         StoredToken t = store.refresh().get(h);
-        if (t == null || !t.clientId().equals(clientId) || t.expiresAt() < Instant.now().getEpochSecond()) {
+        if (t == null || !t.clientId().equals(clientId) || t.expiresAt() < Instant.now().getEpochSecond()
+                || !users.exists(ownerOf(t))) {
             throw new OAuthException("invalid_grant", "Invalid or expired refresh token");
         }
         store.refresh().remove(h); // rotation: each refresh token works once
-        return issue(clientId, t.scope());
+        return issue(clientId, t.scope(), ownerOf(t));
     }
 
     public synchronized void revoke(String token) {
@@ -185,17 +179,39 @@ public class OwnerOAuthService {
         save();
     }
 
-    /** Used by the /mcp filter. */
-    public boolean isValidAccessToken(String token) {
-        StoredToken t = token == null ? null : store.access().get(hashHex(token));
-        return t != null && t.expiresAt() >= Instant.now().getEpochSecond();
+    /**
+     * Used by the /mcp filter: the hub user an access token belongs to, or null if
+     * the token is unknown, expired, or its user has been removed.
+     */
+    public String userFor(String accessToken) {
+        StoredToken t = accessToken == null ? null : store.access().get(hashHex(accessToken));
+        if (t == null || t.expiresAt() < Instant.now().getEpochSecond()) return null;
+        String user = ownerOf(t);
+        return users.exists(user) ? user : null;
     }
 
-    private Tokens issue(String clientId, String scope) {
+    /** Forgets every token of a removed user. */
+    public synchronized void revokeUser(String user) {
+        store.access().values().removeIf(t -> user.equals(ownerOf(t)));
+        store.refresh().values().removeIf(t -> user.equals(ownerOf(t)));
+        save();
+    }
+
+    @Override
+    public void userRemoved(String user) {
+        revokeUser(user);
+    }
+
+    /** Tokens from before Google sign-in have no user, or a short user name: those were all the owner's. */
+    private String ownerOf(StoredToken t) {
+        return t.user() == null || !t.user().contains("@") ? users.owner() : t.user();
+    }
+
+    private Tokens issue(String clientId, String scope, String user) {
         long now = Instant.now().getEpochSecond();
         String access = randomToken(), refresh = randomToken();
-        store.access().put(hashHex(access), new StoredToken(clientId, scope, now + ACCESS_TTL_S));
-        store.refresh().put(hashHex(refresh), new StoredToken(clientId, scope, now + REFRESH_TTL_S));
+        store.access().put(hashHex(access), new StoredToken(clientId, scope, now + ACCESS_TTL_S, user));
+        store.refresh().put(hashHex(refresh), new StoredToken(clientId, scope, now + REFRESH_TTL_S, user));
         save();
         return new Tokens(access, refresh, ACCESS_TTL_S, scope);
     }

@@ -1,10 +1,11 @@
 package dev.onehub.security;
 
 import dev.onehub.HubProperties;
-import dev.onehub.security.OwnerOAuthService.AuthRequest;
-import dev.onehub.security.OwnerOAuthService.Client;
-import dev.onehub.security.OwnerOAuthService.OAuthException;
-import dev.onehub.security.OwnerOAuthService.Tokens;
+import dev.onehub.web.HubSignIn;
+import dev.onehub.security.HubOAuthService.AuthRequest;
+import dev.onehub.security.HubOAuthService.Client;
+import dev.onehub.security.HubOAuthService.OAuthException;
+import dev.onehub.security.HubOAuthService.Tokens;
 import java.net.URI;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -26,11 +27,13 @@ import org.springframework.web.util.UriComponentsBuilder;
 @Profile("!stdio")
 public class OAuthController {
 
-    private final OwnerOAuthService oauth;
+    private final HubOAuthService oauth;
+    private final HubSignIn signIn;
     private final String base; // e.g. https://abc.trycloudflare.com
 
-    public OAuthController(OwnerOAuthService oauth, HubProperties props) {
+    public OAuthController(HubOAuthService oauth, HubSignIn signIn, HubProperties props) {
         this.oauth = oauth;
+        this.signIn = signIn;
         this.base = props.publicUrl().replaceAll("/+$", "");
     }
 
@@ -38,9 +41,10 @@ public class OAuthController {
         return base + "/mcp";
     }
 
+    /** The bare address opens the dashboard. */
     @GetMapping("/")
-    public String home() {
-        return "One Hub is running. Add " + mcpUrl() + " as a custom connector in Claude.";
+    public ResponseEntity<Void> home() {
+        return ResponseEntity.status(HttpStatus.FOUND).location(URI.create("/dashboard")).build();
     }
 
     // ---- discovery ----
@@ -97,7 +101,7 @@ public class OAuthController {
         if (client == null) return page(HttpStatus.BAD_REQUEST, "Unknown client. Remove and re-add the connector in Claude.");
         String redirect = p.get("redirect_uri");
         if (redirect == null && client.redirectUris().size() == 1) redirect = client.redirectUris().get(0);
-        if (redirect == null || !OwnerOAuthService.redirectAllowed(client, redirect)) {
+        if (redirect == null || !HubOAuthService.redirectAllowed(client, redirect)) {
             return page(HttpStatus.BAD_REQUEST, "This redirect address is not registered for the client.");
         }
         // From here on, errors go back to the client as a redirect.
@@ -107,10 +111,11 @@ public class OAuthController {
             return back(redirect, state, "invalid_request");
         }
         String id = oauth.startAuthorization(new AuthRequest(client, redirect, state, p.get("code_challenge"),
-                p.getOrDefault("scope", "hub"), Instant.now().getEpochSecond()));
+                p.getOrDefault("scope", "hub"), Instant.now().getEpochSecond(), null));
         return ResponseEntity.ok(ConsentPage.render(id, client.clientName(), URI.create(redirect).getHost(), null));
     }
 
+    /** The consent page's buttons: Deny goes back to Claude; Continue goes to Google sign-in first. */
     @PostMapping(path = "/hub/approve", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE,
             produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> approve(@RequestParam("request_id") String requestId,
@@ -123,11 +128,14 @@ public class OAuthController {
             return back(r.redirectUri(), r.state(), "access_denied");
         }
         try {
-            String code = oauth.approve(requestId, password);
-            URI to = UriComponentsBuilder.fromUriString(r.redirectUri()).queryParam("code", code)
-                    .queryParamIfPresent("state", java.util.Optional.ofNullable(r.state())).encode().build().toUri();
-            return ResponseEntity.status(HttpStatus.FOUND).location(to).build();
-        } catch (OAuthException e) {
+            String google = signIn.start(password, user -> {
+                String code = oauth.approveFor(requestId, user);
+                URI to = UriComponentsBuilder.fromUriString(r.redirectUri()).queryParam("code", code)
+                        .queryParamIfPresent("state", java.util.Optional.ofNullable(r.state())).encode().build().toUri();
+                return ResponseEntity.status(HttpStatus.FOUND).location(to).build();
+            });
+            return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create(google)).build();
+        } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).body(
                     ConsentPage.render(requestId, r.client().clientName(), URI.create(r.redirectUri()).getHost(), e.getMessage()));
         }

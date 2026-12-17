@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.onehub.connectors.gmail.GmailAccounts.Account;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -13,8 +14,8 @@ class GmailServiceTrashTest {
             {"id":"m1","threadId":"t1","payload":{"headers":[
               {"name":"Subject","value":"Invoice"},{"name":"From","value":"shop@example.com"}]}}""";
 
-    private final Account work = new Account("work", "work@example.com");
-    private final Account personal = new Account("personal", "me@example.com");
+    private final Account work = new Account("work", "work@example.com", List.of("work"));
+    private final Account personal = new Account("personal", "me@example.com", List.of("personal"));
     private final FakeGmail workMail = new FakeGmail();
     private final FakeGmail personalMail = new FakeGmail()
             .on("GET", MSG)
@@ -31,7 +32,7 @@ class GmailServiceTrashTest {
     void trashFindsTheOwningAccountAndNeverDeletes() throws Exception {
         var trashed = service().trashMessage("m1", null);
 
-        assertEquals("personal", trashed.account().name());
+        assertEquals("personal", trashed.account().key());
         assertEquals("Invoice", MailText.header(trashed.value(), "Subject"));
         assertTrue(personalMail.calls.stream().anyMatch(c -> c.startsWith("POST") && c.contains("/messages/m1/trash")),
                 personalMail.calls.toString());
@@ -43,7 +44,7 @@ class GmailServiceTrashTest {
     void untrashUsesTheNamedAccount() throws Exception {
         var restored = service().untrashMessage("m1", "me@example.com");
 
-        assertEquals("personal", restored.account().name());
+        assertEquals("personal", restored.account().key());
         assertTrue(personalMail.calls.stream().anyMatch(c -> c.contains("/messages/m1/untrash")));
         assertTrue(workMail.calls.isEmpty());
     }
