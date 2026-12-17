@@ -143,6 +143,12 @@ public class OAuthController {
             });
             return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create(google)).build();
         } catch (IllegalArgumentException | IllegalStateException e) {
+            if (!webApp.isEmpty()) {
+                // Back to the web app's connect page, which shows the error and lets them try again.
+                URI again = UriComponentsBuilder.fromUriString(webApp + "/connect").queryParam("request", requestId)
+                        .queryParam("error", e.getMessage()).encode().build().toUri();
+                return ResponseEntity.status(HttpStatus.SEE_OTHER).location(again).build();
+            }
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).body(
                     ConsentPage.render(requestId, r.client().clientName(), URI.create(r.redirectUri()).getHost(), e.getMessage()));
         }
