@@ -53,10 +53,11 @@ src/main/java/dev/onehub/
 │   └── HubAdminTools.java        Owner-only tools: add, list, remove people
 ├── google/
 │   └── GoogleWeb.java            Every "go to Google and back" on the web (sign-in, linking)
-├── web/                          Only used in HTTP mode
+├── web/                          Only used in HTTP mode (the web app itself is in /web)
 │   ├── HubSignIn.java            "Sign in with Google" for the dashboard and Claude
 │   ├── DashboardController.java  /dashboard pages
 │   ├── WebSessions.java          Dashboard sign-in cookie and CSRF tokens
+│   ├── HubApi.java               JSON API for the web app (/api/*)
 │   └── Html.java                 Shared page frame and style
 ├── connectors/
 │   ├── Connector.java            What every app module implements
