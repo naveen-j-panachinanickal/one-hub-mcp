@@ -28,6 +28,9 @@ import org.springframework.web.bind.annotation.RestController;
  * The hub's web dashboard at {@code /dashboard}: sign in with Google to see your
  * linked accounts (each app draws its own card), the steps to connect Claude,
  * and, for the owner, who can use the hub.
+ *
+ * <p>When a separate web app is set (ONEHUB_WEB_URL), {@code /dashboard} just
+ * sends people there.
  */
 @RestController
 @Profile("!stdio")
@@ -41,6 +44,7 @@ public class DashboardController {
     private final List<Connector> connectors;
     private final String base;
     private final String version;
+    private final String webApp;
 
     public DashboardController(HubUsers users, HubSignIn signIn, WebSessions sessions, List<Connector> connectors,
                                HubProperties props, @Value("${spring.ai.mcp.server.version:}") String version) {
@@ -50,12 +54,14 @@ public class DashboardController {
         this.connectors = connectors;
         this.base = props.baseUrl();
         this.version = version;
+        this.webApp = props.webBaseUrl();
     }
 
     // ---- sign in / out ----
 
     @GetMapping(path = "/dashboard", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> dashboard(HttpServletRequest req) {
+        if (!webApp.isEmpty()) return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(webApp + "/dashboard")).build();
         Session s = sessions.current(req);
         if (s == null) return html(HttpStatus.OK, loginPage(null));
         return html(HttpStatus.OK, dashboardPage(s, sessions.takeNotice(req)));

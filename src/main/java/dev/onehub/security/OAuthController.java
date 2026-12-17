@@ -30,11 +30,13 @@ public class OAuthController {
     private final HubOAuthService oauth;
     private final HubSignIn signIn;
     private final String base; // e.g. https://abc.trycloudflare.com
+    private final String webApp; // the separate web app, or empty
 
     public OAuthController(HubOAuthService oauth, HubSignIn signIn, HubProperties props) {
         this.oauth = oauth;
         this.signIn = signIn;
         this.base = props.publicUrl().replaceAll("/+$", "");
+        this.webApp = props.webBaseUrl();
     }
 
     String mcpUrl() {
@@ -112,6 +114,11 @@ public class OAuthController {
         }
         String id = oauth.startAuthorization(new AuthRequest(client, redirect, state, p.get("code_challenge"),
                 p.getOrDefault("scope", "hub"), Instant.now().getEpochSecond(), null));
+        if (!webApp.isEmpty()) {
+            // The web app draws the consent page; its buttons post back to /hub/approve here.
+            URI page = UriComponentsBuilder.fromUriString(webApp + "/connect").queryParam("request", id).build().toUri();
+            return ResponseEntity.status(HttpStatus.FOUND).location(page).build();
+        }
         return ResponseEntity.ok(ConsentPage.render(id, client.clientName(), URI.create(redirect).getHost(), null));
     }
 
