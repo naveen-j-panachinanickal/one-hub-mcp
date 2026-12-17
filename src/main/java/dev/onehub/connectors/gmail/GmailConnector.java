@@ -51,23 +51,12 @@ public class GmailConnector implements Connector {
         List<String> rows = new ArrayList<>();
         boolean anyReady = false;
         for (Account a : all) {
-            String health = health(user, a);
+            String health = users.problem(user, a);
             anyReady |= health == null;
             rows.add(a.label() + (health == null ? "" : " (not working: " + health + "; link it again)"));
         }
         return new Status(anyReady, all.size() + " mailbox(es): " + String.join("; ", rows)
                 + (users.readOnly() ? " (read-only)" : ""));
-    }
-
-    /** Null if the mailbox answers, else why not. */
-    private String health(String user, Account a) {
-        if (a.email() == null) return "token not working";
-        try {
-            users.accounts(user).gmail(a).users().getProfile("me").execute();
-            return null;
-        } catch (Exception e) {
-            return GmailErrors.message(e);
-        }
     }
 
     /** The Gmail card: each mailbox with its health and tags, and buttons to re-link, retag and unlink. */
@@ -82,7 +71,7 @@ public class GmailConnector implements Connector {
             html.append("<p>No mailbox linked yet.</p>");
         }
         for (Account a : all) {
-            String health = health(user, a);
+            String health = users.problem(user, a);
             html.append("<div class=\"row\"><b>").append(esc(a.id())).append("</b> ")
                     .append(health == null ? "<span class=\"ok\">working</span>"
                             : "<span class=\"err\">not working: " + esc(health) + "</span>")
