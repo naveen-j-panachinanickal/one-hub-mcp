@@ -45,11 +45,16 @@ public class HubApi {
 
     public record Person(String email, boolean owner, long added) {}
 
-    public record ConnectRequest(String client, String returnsTo, String approveUrl, List<App> apps) {}
-
     public record Ticket(String ticket) {}
 
     public record NewPerson(String email) {}
+
+    /** A hub password: typed to join (sign-in), or set by the owner (blank turns it off). */
+    public record Password(String password) {}
+
+    public record People(List<Person> people, boolean joinPasswordSet) {}
+
+    public record ConnectInfo(String client, String returnsTo, String approveUrl, boolean joinPasswordSet, List<App> apps) {}
 
     private final HubUsers users;
     private final HubSignIn signIn;
@@ -82,11 +87,14 @@ public class HubApi {
 
     // ---- sign in and out ----
 
-    /** Where to send the browser to sign in with Google. Afterwards Google comes back to the hub, which hands the web app a ticket. */
+    /**
+     * Where to send the browser to sign in with Google. Afterwards Google comes back to the hub, which hands the
+     * web app a ticket. Someone new sends the shared hub password; a wrong one is refused here, before Google.
+     */
     @PostMapping("/session/google")
-    public ResponseEntity<?> google() {
+    public ResponseEntity<?> google(@RequestBody(required = false) Password body) {
         try {
-            String url = signIn.start(user -> {
+            String url = signIn.start(body == null ? null : body.password(), user -> {
                 if (!props.hasWebApp()) {
                     return ResponseEntity.status(HttpStatus.SEE_OTHER).header("Set-Cookie", sessions.start(user))
                             .location(URI.create("/dashboard")).build();
@@ -95,6 +103,8 @@ public class HubApi {
                         .location(URI.create(props.webBaseUrl() + "/auth/done?ticket=" + sessions.ticket(user))).build();
             });
             return Api.ok(Map.of("url", url));
+        } catch (IllegalArgumentException e) {
+            return Api.error(HttpStatus.UNAUTHORIZED, e.getMessage());
         } catch (Exception e) {
             return Api.error(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage());
         }
@@ -120,7 +130,21 @@ public class HubApi {
     public ResponseEntity<?> people(HttpServletRequest req) {
         Session s = sessions.forApi(req);
         if (s == null || !users.isOwner(s.user())) return Api.forbidden(s);
-        return Api.ok(users.list().stream().map(u -> new Person(u.email(), u.owner(), u.added())).toList());
+        return Api.ok(new People(users.list().stream().map(u -> new Person(u.email(), u.owner(), u.added())).toList(),
+                users.joinOpen()));
+    }
+
+    /** Owner: set the shared hub password friends type to join, or turn it off with a blank one. */
+    @PostMapping("/users/password")
+    public ResponseEntity<?> joinPassword(HttpServletRequest req, @RequestBody(required = false) Password body) {
+        Session s = sessions.forApi(req);
+        if (s == null || !users.isOwner(s.user())) return Api.forbidden(s);
+        try {
+            users.setJoinPassword(body == null ? null : body.password());
+            return Api.ok(Map.of("joinPasswordSet", users.joinOpen()));
+        } catch (Exception e) {
+            return Api.error(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
     }
 
     @PostMapping("/users")
@@ -153,8 +177,8 @@ public class HubApi {
         AuthRequest r = oauth.pending(requestId);
         if (r == null) return Api.error(HttpStatus.NOT_FOUND, "This sign-in request expired. Start again from Claude.");
         String client = r.client().clientName() == null ? "An app" : r.client().clientName();
-        return Api.ok(new ConnectRequest(client, URI.create(r.redirectUri()).getHost(),
-                props.baseUrl() + "/hub/approve", apps()));
+        return Api.ok(new ConnectInfo(client, URI.create(r.redirectUri()).getHost(),
+                props.baseUrl() + "/hub/approve", users.joinOpen(), apps()));
     }
 
     private List<App> apps() {
