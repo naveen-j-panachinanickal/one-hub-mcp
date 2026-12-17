@@ -26,6 +26,14 @@ public interface Connector {
     }
 
     /**
+     * What Claude can do with this app, in plain words, for the page where people
+     * connect Claude to the hub (e.g. "Search and read your mail").
+     */
+    default List<String> permissions() {
+        return List.of();
+    }
+
+    /**
      * Extra Google scopes to ask for when someone signs in to the hub with Google,
      * so their main account is linked in the same step (Gmail asks for mail access).
      */

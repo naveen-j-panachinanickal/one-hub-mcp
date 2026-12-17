@@ -30,11 +30,13 @@ public class OAuthController {
     private final HubOAuthService oauth;
     private final HubSignIn signIn;
     private final String base; // e.g. https://abc.trycloudflare.com
+    private final String webApp; // the separate web app, or empty
 
     public OAuthController(HubOAuthService oauth, HubSignIn signIn, HubProperties props) {
         this.oauth = oauth;
         this.signIn = signIn;
         this.base = props.publicUrl().replaceAll("/+$", "");
+        this.webApp = props.webBaseUrl();
     }
 
     String mcpUrl() {
@@ -112,6 +114,11 @@ public class OAuthController {
         }
         String id = oauth.startAuthorization(new AuthRequest(client, redirect, state, p.get("code_challenge"),
                 p.getOrDefault("scope", "hub"), Instant.now().getEpochSecond(), null));
+        if (!webApp.isEmpty()) {
+            // The web app draws the consent page; its buttons post back to /hub/approve here.
+            URI page = UriComponentsBuilder.fromUriString(webApp + "/connect").queryParam("request", id).build().toUri();
+            return ResponseEntity.status(HttpStatus.FOUND).location(page).build();
+        }
         return ResponseEntity.ok(ConsentPage.render(id, client.clientName(), URI.create(redirect).getHost(), null));
     }
 
@@ -136,6 +143,12 @@ public class OAuthController {
             });
             return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create(google)).build();
         } catch (IllegalArgumentException | IllegalStateException e) {
+            if (!webApp.isEmpty()) {
+                // Back to the web app's connect page, which shows the error and lets them try again.
+                URI again = UriComponentsBuilder.fromUriString(webApp + "/connect").queryParam("request", requestId)
+                        .queryParam("error", e.getMessage()).encode().build().toUri();
+                return ResponseEntity.status(HttpStatus.SEE_OTHER).location(again).build();
+            }
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).body(
                     ConsentPage.render(requestId, r.client().clientName(), URI.create(r.redirectUri()).getHost(), e.getMessage()));
         }

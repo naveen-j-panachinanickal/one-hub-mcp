@@ -53,10 +53,11 @@ src/main/java/dev/onehub/
 │   └── HubAdminTools.java        Owner-only tools: add, list, remove people
 ├── google/
 │   └── GoogleWeb.java            Every "go to Google and back" on the web (sign-in, linking)
-├── web/                          Only used in HTTP mode
+├── web/                          Only used in HTTP mode (the web app itself is in /web)
 │   ├── HubSignIn.java            "Sign in with Google" for the dashboard and Claude
 │   ├── DashboardController.java  /dashboard pages
 │   ├── WebSessions.java          Dashboard sign-in cookie and CSRF tokens
+│   ├── HubApi.java               JSON API for the web app (/api/*)
 │   └── Html.java                 Shared page frame and style
 ├── connectors/
 │   ├── Connector.java            What every app module implements
@@ -255,6 +256,11 @@ or with `gmail_set_tags`. Mailboxes linked with `link-gmail <name>` show that na
 you tag them.
 
 ### The dashboard
+
+The dashboard and the page Claude opens to connect can run as a separate web app on Vercel's free
+plan: see [web/README.md](web/README.md) and set `ONEHUB_WEB_URL` to its address. The hub then sends
+`/dashboard` and Claude's sign-in there, and serves the JSON API under `/api/*`. Without it, the hub
+shows its own simple pages:
 
 Open `https://<your hub>/dashboard` (the bare address redirects there) and sign in with Google. You'll
 see each mailbox with its health and tags, with **Save tags**, **Re-link**, **Unlink** and **Link

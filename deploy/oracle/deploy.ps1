@@ -9,6 +9,7 @@ param(
   [Parameter(Mandatory)] [string] $Key,
   [string] $HostName = "",          # default: <ip with dashes>.sslip.io (free, no domain needed)
   [string] $OwnerEmail = "",        # your main Gmail; default: keep the server's
+  [string] $WebUrl = "",            # the web app (e.g. https://one-for-many.vercel.app); default: keep the server's, "none" = hub's own pages
   [switch] $SecretsOnly
 )
 $ErrorActionPreference = "Stop"
@@ -51,6 +52,10 @@ $ErrorActionPreference = "Continue"
 if (-not $OwnerEmail) { $OwnerEmail = ssh @sshOpts $target "sudo sed -n 's/^ONEHUB_OWNER_EMAIL=//p' /etc/one-hub.env 2>/dev/null" }
 if (-not $OwnerEmail) { throw "Give -OwnerEmail you@gmail.com (your main Gmail) on the first deploy" }
 
+# Same for the web app's address (dashboard and Claude's connect page).
+if (-not $WebUrl) { $WebUrl = ssh @sshOpts $target "sudo sed -n 's/^ONEHUB_WEB_URL=//p' /etc/one-hub.env 2>/dev/null" }
+if ($WebUrl -eq "none") { $WebUrl = "" }
+
 Write-Host "== Uploading to $Ip"
 ssh @sshOpts $target "rm -rf ~/one-hub-deploy && mkdir -p ~/one-hub-deploy"
 scp @sshOpts -r "$stage\*" "${target}:~/one-hub-deploy/"
@@ -58,8 +63,10 @@ Remove-Item -Recurse -Force $stage
 
 Write-Host "== Running setup on the server"
 $ownerQuoted = "'" + ($OwnerEmail -replace "'", "") + "'"
-ssh @sshOpts $target "cd ~/one-hub-deploy && sudo ONEHUB_OWNER_EMAIL=$ownerQuoted ONEHUB_HOST=$HostName bash setup-server.sh; rc=`$?; rm -rf ~/one-hub-deploy; exit `$rc"
+$webQuoted = "'" + ($WebUrl -replace "'", "") + "'"
+ssh @sshOpts $target "cd ~/one-hub-deploy && sudo ONEHUB_OWNER_EMAIL=$ownerQuoted ONEHUB_WEB_URL=$webQuoted ONEHUB_HOST=$HostName bash setup-server.sh; rc=`$?; rm -rf ~/one-hub-deploy; exit `$rc"
 if ($LASTEXITCODE -ne 0) { throw "Server setup failed (exit $LASTEXITCODE)" }
 Write-Host ""
 Write-Host "claude.ai connector URL: https://$HostName/mcp"
-Write-Host "Dashboard: https://$HostName/dashboard  (sign in with Google as $OwnerEmail)"
+$dash = if ($WebUrl) { "$WebUrl/dashboard" } else { "https://$HostName/dashboard" }
+Write-Host "Dashboard: $dash  (sign in with Google as $OwnerEmail)"

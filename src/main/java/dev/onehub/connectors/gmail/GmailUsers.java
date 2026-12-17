@@ -106,6 +106,17 @@ public class GmailUsers implements HubUsers.RemovalListener {
         return service(user).accountsOfUser();
     }
 
+    /** Null if the mailbox answers Gmail, else why not (e.g. an expired link). */
+    public String problem(String user, GmailAccounts.Account a) {
+        if (a.email() == null) return "token not working";
+        try {
+            accounts(user).gmail(a).users().getProfile("me").execute();
+            return null;
+        } catch (Exception e) {
+            return GmailErrors.message(e);
+        }
+    }
+
     /** True once the "Web application" Google client is saved on the hub. */
     public boolean webLinkingReady() {
         return Files.exists(webCredentials);

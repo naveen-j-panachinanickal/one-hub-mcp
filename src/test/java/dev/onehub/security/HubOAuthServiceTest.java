@@ -22,7 +22,7 @@ class HubOAuthServiceTest {
     record Hub(HubUsers users, HubOAuthService oauth) {}
 
     Hub hub() throws Exception {
-        HubProperties props = new HubProperties(home.toString(), "rio@gmail.com", null, null, "https://hub.example", null);
+        HubProperties props = new HubProperties(home.toString(), "rio@gmail.com", null, null, "https://hub.example", null, null);
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         HubUsers users = new HubUsers(props, JsonMapper.builder().build(), beans.getBeanProvider(HubUsers.RemovalListener.class));
         HubOAuthService oauth = new HubOAuthService(props, users, JsonMapper.builder().build());

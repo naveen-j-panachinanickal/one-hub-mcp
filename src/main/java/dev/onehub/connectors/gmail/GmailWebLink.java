@@ -38,6 +38,15 @@ public class GmailWebLink {
 
     /** A one-time link (15 minutes) that signs in to Google and links that mailbox for {@code user}. */
     public String start(String user, List<String> tags) {
+        return start(user, tags, null);
+    }
+
+    /**
+     * Like {@link #start(String, List)}, but after linking the browser goes to
+     * {@code doneUrl} (e.g. the web app's dashboard) instead of a "you can close
+     * this tab" page. Errors still show a hub page.
+     */
+    public String start(String user, List<String> tags, String doneUrl) {
         List<String> clean = GmailTags.normalize(tags);
         return google.start(List.of(users.scope()), null, grant -> {
             if (!grant.allows(users.scope())) {
@@ -45,6 +54,7 @@ public class GmailWebLink {
                         + "'s mail (the Gmail box was unticked?). Nothing was linked; try again and allow it.");
             }
             users.link(user, grant.email(), grant.tokens(), clean);
+            if (doneUrl != null) return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create(doneUrl)).build();
             List<String> now = users.accounts(user).tags().of(grant.email());
             return GoogleWeb.page(HttpStatus.OK, "Linked " + grant.email() + (now.isEmpty() ? "" : " with tags: "
                     + String.join(", ", now)) + ". You can close this tab and go back to Claude.");
