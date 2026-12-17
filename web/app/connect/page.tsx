@@ -13,6 +13,8 @@ function Connect() {
   const requestId = params.get("request") ?? "";
   const [req, setReq] = useState<ConnectRequest | null>(null);
   const [error, setError] = useState("");
+  const tryAgain = params.get("error") ?? "";
+  const [joining, setJoining] = useState(false);
   const [signedInAs, setSignedInAs] = useState("");
   const [sending, setSending] = useState(false);
 
@@ -68,6 +70,8 @@ function Connect() {
         )}
       </p>
 
+      {tryAgain && <p className="notice err">{tryAgain}</p>}
+
       <div className="section-title">It will be able to</div>
       {req.apps.map((app) => (
         <div key={app.id}>
@@ -82,6 +86,28 @@ function Connect() {
 
       <form method="post" action={req.approveUrl} onSubmit={() => setSending(true)}>
         <input type="hidden" name="request_id" value={requestId} />
+        {!signedInAs && req.joinPasswordSet && (
+          <div style={{ marginTop: 20 }}>
+            {joining || tryAgain ? (
+              <input
+                className="field"
+                style={{ width: "100%" }}
+                type="password"
+                name="password"
+                autoComplete="current-password"
+                placeholder="Hub password from the owner (new people only)"
+                aria-label="Hub password"
+              />
+            ) : (
+              <p className="small muted" style={{ margin: 0 }}>
+                New to this hub?{" "}
+                <a href="#" onClick={(e) => { e.preventDefault(); setJoining(true); }}>
+                  I have a hub password
+                </a>
+              </p>
+            )}
+          </div>
+        )}
         <div className="actions">
           <button className="btn" name="action" value="deny" disabled={sending}>
             Cancel

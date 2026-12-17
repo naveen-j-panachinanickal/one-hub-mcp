@@ -18,7 +18,15 @@ export type Mailboxes = { mailboxes: Mailbox[]; suggestedTags: string[]; canLink
 
 export type Person = { email: string; owner: boolean; added: number };
 
-export type ConnectRequest = { client: string; returnsTo: string; approveUrl: string; apps: App[] };
+export type People = { people: Person[]; joinPasswordSet: boolean };
+
+export type ConnectRequest = {
+  client: string;
+  returnsTo: string;
+  approveUrl: string;
+  joinPasswordSet: boolean;
+  apps: App[];
+};
 
 /** An error the hub explained, e.g. "Please sign in again." */
 export class HubError extends Error {
@@ -57,11 +65,14 @@ export const hub = {
     csrf = me.csrf;
     return me;
   },
-  googleSignIn: () => call<{ url: string }>("POST", "/session/google"),
+  /** Someone new passes the shared hub password the owner gave them. */
+  googleSignIn: (password?: string) => call<{ url: string }>("POST", "/session/google", { password: password ?? "" }),
   claim: (ticket: string) => call<{ ok: boolean }>("POST", "/session/claim", { ticket }),
   logout: () => call<{ ok: boolean }>("POST", "/session/logout"),
 
-  people: () => call<Person[]>("GET", "/users"),
+  people: () => call<People>("GET", "/users"),
+  setJoinPassword: (password: string) =>
+    call<{ joinPasswordSet: boolean }>("POST", "/users/password", { password }),
   addPerson: (email: string) => call<{ email: string }>("POST", "/users", { email }),
   removePerson: (email: string) => call<{ removed: boolean }>("DELETE", `/users/${encodeURIComponent(email)}`),
 

@@ -12,11 +12,14 @@ import { hub, HubError, type Me } from "@/lib/hub";
 function SignIn({ error }: { error?: string }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState(error ?? "");
+  const [password, setPassword] = useState("");
+  const [joining, setJoining] = useState(false);
 
   async function start() {
     setBusy(true);
+    setProblem("");
     try {
-      const { url } = await hub.googleSignIn();
+      const { url } = await hub.googleSignIn(joining ? password : undefined);
       window.location.assign(url);
     } catch (e) {
       setProblem((e as Error).message);
@@ -31,11 +34,33 @@ function SignIn({ error }: { error?: string }) {
         <h1>Sign in to One For Many</h1>
         <p className="lead">Use your main Gmail. Google also asks to let the hub use that mailbox, so it&rsquo;s linked in the same step.</p>
         {problem && <p className="notice err">{problem}</p>}
-        <button className="btn primary block" onClick={start} disabled={busy}>
+        {joining && (
+          <input
+            className="field"
+            style={{ width: "100%", marginBottom: 10 }}
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Hub password from the owner"
+            aria-label="Hub password"
+          />
+        )}
+        <button className="btn primary block" onClick={start} disabled={busy || (joining && !password)}>
           {busy ? "Opening Google…" : "Sign in with Google"}
         </button>
         <p className="fineprint">
-          Not on the hub yet? Ask its owner to add your Gmail address.
+          {joining ? (
+            <>Type it once; after that, Google is enough.</>
+          ) : (
+            <>
+              New here?{" "}
+              <a href="#" onClick={(e) => { e.preventDefault(); setJoining(true); }}>
+                I have a hub password
+              </a>
+              , or ask the owner to add your Gmail address.
+            </>
+          )}
         </p>
       </div>
     </div>
