@@ -126,6 +126,7 @@ public class OAuthController {
     @PostMapping(path = "/hub/approve", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE,
             produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> approve(@RequestParam("request_id") String requestId,
+                                          @RequestParam(value = "password", required = false) String password,
                                           @RequestParam("action") String action) {
         AuthRequest r = oauth.pending(requestId);
         if (r == null) return page(HttpStatus.BAD_REQUEST, "This sign-in request expired. Start again from Claude.");
@@ -134,15 +135,16 @@ public class OAuthController {
             return back(r.redirectUri(), r.state(), "access_denied");
         }
         try {
-            String google = signIn.start(user -> {
+            String google = signIn.start(password, user -> {
                 String code = oauth.approveFor(requestId, user);
                 URI to = UriComponentsBuilder.fromUriString(r.redirectUri()).queryParam("code", code)
                         .queryParamIfPresent("state", java.util.Optional.ofNullable(r.state())).encode().build().toUri();
                 return ResponseEntity.status(HttpStatus.FOUND).location(to).build();
             });
             return ResponseEntity.status(HttpStatus.SEE_OTHER).location(URI.create(google)).build();
-        } catch (Exception e) {
-            return page(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).contentType(MediaType.TEXT_HTML).body(
+                    ConsentPage.render(requestId, r.client().clientName(), URI.create(r.redirectUri()).getHost(), e.getMessage()));
         }
     }
 

@@ -59,4 +59,20 @@ class HubUsersTest {
         Files.writeString(home.resolve("users.json"), "{\"users\":{\"ravi\":{\"salt\":\"a\",\"hash\":\"b\",\"created\":1}},\"invites\":{}}");
         assertEquals(1, users().list().size());
     }
+
+    @Test
+    void hubPasswordIsHashedCheckedAndLocksAfterWrongTries() throws Exception {
+        HubUsers u = users();
+        assertFalse(u.joinOpen());
+        assertFalse(u.checkJoinPassword("anything-123"));
+        assertThrows(IllegalArgumentException.class, () -> u.setJoinPassword("short"));
+        u.setJoinPassword("share-this-123");
+        HubUsers again = users();
+        assertTrue(again.checkJoinPassword("share-this-123"));
+        assertFalse(Files.readString(home.resolve("users.json")).contains("share-this-123"));
+        for (int i = 0; i < 5; i++) again.checkJoinPassword("wrong-guess-" + i);
+        assertThrows(IllegalStateException.class, () -> again.checkJoinPassword("share-this-123"));
+        again.setJoinPassword("");
+        assertFalse(users().joinOpen());
+    }
 }

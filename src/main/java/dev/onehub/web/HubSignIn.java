@@ -45,15 +45,28 @@ public class HubSignIn {
         return google.ready();
     }
 
-    /** A one-time link to Google's sign-in page; {@code then} runs after a successful, allowed sign-in. */
-    public String start(SignedIn then) {
+    /**
+     * A one-time link to Google's sign-in page; {@code then} runs after a successful,
+     * allowed sign-in. {@code joinPassword} is the shared hub password, if the person
+     * typed it: someone new who typed it correctly is let in with the Google address
+     * they sign in with. A wrong one is refused before going to Google.
+     */
+    public String start(String joinPassword, SignedIn then) {
+        boolean joining = joinPassword != null && !joinPassword.isBlank();
+        if (joining && !users.checkJoinPassword(joinPassword)) {
+            throw new IllegalArgumentException("Wrong hub password.");
+        }
         LinkedHashSet<String> scopes = new LinkedHashSet<>();
         for (Connector c : connectors) scopes.addAll(c.signInScopes());
         return google.start(List.copyOf(scopes), null, grant -> {
             String user = grant.email();
+            if (!users.exists(user) && joining) {
+                users.add(user);
+                log.info("New hub user joined with the hub password");
+            }
             if (!users.exists(user)) {
-                return GoogleWeb.page(HttpStatus.FORBIDDEN, user + " isn't on this hub. Ask the hub's owner to add "
-                        + "your main Gmail address, or sign in with a different Google account.");
+                return GoogleWeb.page(HttpStatus.FORBIDDEN, user + " isn't on this hub yet. Go back and type the hub "
+                        + "password the owner gave you, or sign in with a different Google account.");
             }
             for (Connector c : connectors) {
                 try {

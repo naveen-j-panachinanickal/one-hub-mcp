@@ -68,13 +68,13 @@ public class DashboardController {
     }
 
     @PostMapping(path = "/dashboard/login", produces = MediaType.TEXT_HTML_VALUE)
-    public ResponseEntity<String> login() {
+    public ResponseEntity<String> login(@RequestParam(value = "password", required = false) String password) {
         try {
-            String google = signIn.start(user -> ResponseEntity.status(HttpStatus.SEE_OTHER)
+            String google = signIn.start(password, user -> ResponseEntity.status(HttpStatus.SEE_OTHER)
                     .header("Set-Cookie", sessions.start(user)).location(URI.create("/dashboard")).build());
             return redirect(google);
         } catch (Exception e) {
-            return html(HttpStatus.SERVICE_UNAVAILABLE, loginPage(e.getMessage()));
+            return html(HttpStatus.UNAUTHORIZED, loginPage(e.getMessage()));
         }
     }
 
@@ -94,6 +94,22 @@ public class DashboardController {
         try {
             sessions.notice(req, "Added " + users.add(email) + ". They can now sign in with Google at " + base
                     + "/dashboard. Also add the address as a test user in Google Cloud (Google Auth Platform, Audience).");
+        } catch (Exception e) {
+            sessions.notice(req, e.getMessage());
+        }
+        return redirect("/dashboard");
+    }
+
+    @PostMapping(path = "/dashboard/join-password")
+    public ResponseEntity<String> joinPassword(HttpServletRequest req, @RequestParam("csrf") String csrf,
+                                               @RequestParam(value = "password", required = false) String password) {
+        Session s = sessions.forPost(req, csrf);
+        if (s == null || !users.isOwner(s.user())) return redirect("/dashboard");
+        try {
+            users.setJoinPassword(password);
+            sessions.notice(req, password == null || password.isBlank()
+                    ? "Hub password turned off: only people already on the hub can sign in."
+                    : "Hub password set. Share it with the connector URL; anyone with both can join.");
         } catch (Exception e) {
             sessions.notice(req, e.getMessage());
         }
@@ -120,6 +136,8 @@ public class DashboardController {
         return Html.page("One Hub", "<h2>One Hub</h2><p>Sign in with your main Gmail to manage your connected accounts.</p>"
                 + (error == null ? "" : "<p class=\"err\">" + esc(error) + "</p>")
                 + "<form class=\"stack\" method=\"post\" action=\"/dashboard/login\">"
+                + "<label>Hub password <span class=\"muted\">(first time only)</span>"
+                + "<input type=\"password\" name=\"password\" autocomplete=\"off\"></label>"
                 + "<button class=\"primary\">Sign in with Google</button></form>"
                 + "<p class=\"muted\">Google also asks to let the hub use that Gmail, so it's linked in the same step.</p>");
     }
@@ -160,12 +178,21 @@ public class DashboardController {
             }
             b.append("</div>");
         }
+        b.append("<p><b>Hub password:</b> ").append(users.joinOpen() ? "set. Anyone with it and the connector URL can join."
+                        : "not set, so only the people above can sign in.").append("</p>")
+                .append("<form class=\"row\" method=\"post\" action=\"/dashboard/join-password\">").append(csrf(s))
+                .append("<input type=\"password\" name=\"password\" autocomplete=\"new-password\" minlength=\"10\" ")
+                .append("placeholder=\"new hub password (10+)\"><button>Set</button></form>");
+        if (users.joinOpen()) {
+            b.append("<form class=\"row\" method=\"post\" action=\"/dashboard/join-password\">").append(csrf(s))
+                    .append("<button class=\"danger\">Turn off hub password</button></form>");
+        }
         return b.append("<form class=\"row\" method=\"post\" action=\"/dashboard/users/add\">").append(csrf(s))
                 .append("<input type=\"email\" name=\"email\" placeholder=\"friend's main Gmail\" required size=\"28\">")
                 .append("<button class=\"primary\">Add person</button></form>")
-                .append("<p class=\"muted\">They sign in with Google using that address; there's nothing to send them but ")
-                .append("the dashboard link. While the Google app is in testing, also add the address as a test user in ")
-                .append("Google Cloud. Removing someone deletes their linked mailboxes from the hub and signs them out.</p>")
+                .append("<p class=\"muted\">Share the connector URL and the hub password; a friend types the password once ")
+                .append("and signs in with Google. Or add their address here and they need no password. ")
+                .append("Removing someone deletes their linked mailboxes from the hub and signs them out.</p>")
                 .append("</div>").toString();
     }
 

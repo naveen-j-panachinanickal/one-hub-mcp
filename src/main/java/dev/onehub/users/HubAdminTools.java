@@ -36,6 +36,20 @@ public class HubAdminTools {
                 + " as a test user in Google Cloud (Google Auth Platform, Audience), or Google will refuse their sign-in.";
     }
 
+    @McpTool(name = "hub_set_password", title = "Set the hub password",
+            description = "Owner only. Set the shared hub password that lets a friend join: they add the connector URL "
+                    + "in their Claude, type this password once, and sign in with Google. Empty turns joining off. "
+                    + "Only use a password the owner gave you.",
+            annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, openWorldHint = false))
+    public String setPassword(McpTransportContext ctx,
+            @McpToolParam(description = "The new hub password, 10+ characters; empty to turn joining off",
+                    required = false) String password) {
+        requireOwner(ctx);
+        users.setJoinPassword(password);
+        return password == null || password.isBlank() ? "Joining turned off." : "Hub password set. Share it with "
+                + base + "/mcp; a friend types it once when connecting, then signs in with Google.";
+    }
+
     @McpTool(name = "hub_list_users", title = "List hub users",
             description = "Owner only. List the main Gmail addresses that can use this hub.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, openWorldHint = false))
